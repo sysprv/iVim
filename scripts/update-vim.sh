@@ -18,7 +18,7 @@ UPSTREAM=https://github.com/vim/vim.git
 # the only files in vim/ that may differ from upstream (see wiki/vim-upgrade.md)
 PATCHED="blowfish.c channel.c cmdexpand.c evalfunc.c ex_cmdidxs.h ex_cmds.h
 feature.h getchar.c gui.c gui.h highlight.c main.c os_mac.h os_unix.c
-proto.h term.c termlib.c version.c vim.h"
+proto.h regexp_nfa.c term.c termlib.c version.c vim.h"
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)

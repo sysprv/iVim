@@ -55,15 +55,13 @@ Working order set by the user (2026-12-30): integrate first, then bugs. Per
 step: change, `scripts/smoke-test.sh`, review the diff, update the wiki,
 commit locally. No pushing; ask before anything goes to the phone.
 
-- Done: steps 1 to 5 (vim 9.2.1629, python 3.15.3).
-- Also done: stopping commands ([fixes](fixes.md#stopping-commands)); the
-  `ios_term.m` part of step 6, except the wait loop.
-- Also done: step 9, and `ctags` as a command.
-- The user confirmed all of it on the phone (release build, installed
-  directly, 2026-12-30). Not on TestFlight yet: everything after build 6.
-- Also done: step 10.
-- Also done: the `:sleep` bug.
-- Also done: undotree, and the bugs found with it ([fixes](fixes.md)).
+- Done: steps 1 to 5, 7, 9 and 10, and the `ios_term.m` part of step 6 except
+  the wait loop. Also stopping commands, `ctags`, output during `:sleep`,
+  prompts and dialogs ([fixes](fixes.md)), and [less memory](memory.md).
+- On the phone since 2026-12-30, as a directly installed release build, and
+  confirmed by the user: vim 9.2.1629, python, the new ios_system, stopping
+  commands. Everything after that only ran on the simulator.
+- TestFlight still has build 6, from before all of this.
 - Next: ivish's licence; TestFlight build 7 when the user wants it.
 
 ## Plan
@@ -73,7 +71,7 @@ commit locally. No pushing; ask before anything goes to the phone.
 2. **Cut dead code**: done (Lua, python 3.7, 3,300 unused project entries,
    commands in the completion list that iVim doesn't have).
 3. **Only upstream files in `vim/`**: done; it differs from upstream only in
-   the 19 patched files in `src/` ([vim-upgrade](vim-upgrade.md)).
+   the 20 patched files in `src/` ([vim-upgrade](vim-upgrade.md)).
 4. **`scripts/update-vim.sh`**: done ([vim-upgrade](vim-upgrade.md)). A script
    rather than a vendor branch, because squashing would lose the merge
    history.

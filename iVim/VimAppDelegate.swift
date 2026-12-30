@@ -102,6 +102,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // unlike the application's callback, also called at launch
         guard self.wasInBackground else { return }
         self.wasInBackground = false
+        self.vimView?.restoreBuffer()
         gPIM.willEnterForeground()
     }
 
@@ -109,6 +110,26 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.wasInBackground = true
         scenes_keeper_stash()
         gPIM.didEnterBackground()
+        self.reduceMemory()
+    }
+
+    private var vimView: VimView? {
+        return (self.window?.rootViewController as? VimViewController)?.vimView
+    }
+
+    /// The less memory a suspended app uses, the longer iOS keeps it. Wait
+    /// until iOS has taken its picture for the app switcher.
+    private func reduceMemory() {
+        let app = UIApplication.shared
+        let task = app.beginBackgroundTask()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard self.wasInBackground else { return }
+            self.vimView?.releaseBuffer()
+        }
+        // not on the main queue, which waits while vim is busy
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            app.endBackgroundTask(task)
+        }
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {

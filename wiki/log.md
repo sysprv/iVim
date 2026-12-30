@@ -171,3 +171,8 @@ testing, seams updated.
 undotree bundled; testing it led to fixes for commands with a full path,
 prompts behind the keyboard, dialogs and swap files. fixes, sources,
 user-setup, build, seams updated.
+
+## [2026-12-30] update | Less memory
+
+New page memory: a smaller drawing buffer, none in the background, shared
+regex buffers. index, vim-upgrade, seams, testing updated.

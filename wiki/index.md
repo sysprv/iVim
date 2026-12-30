@@ -22,6 +22,7 @@ LLM-maintained knowledge base for this fork; conventions are in
 - [seams](seams.md) — where our code meets the upstream projects: review and plan
 - [ios-system](ios-system.md) — one-process model, upstream differences
 - [ivish](ivish.md) — the shell, the patch, how iVim talks to it
+- [memory](memory.md) — what iVim uses, what was done about it, how to measure
 - [python](python.md) — `:py3`: how it is built in, limits, updating
 - [vim-upgrade](vim-upgrade.md) — vim 9.2 in `vim/`, iVim's patches to it, how to upgrade
 

@@ -15,6 +15,9 @@ exit status 0 means all passed. About 50 s. Look at `screen.png` in
 logs there, also when all passed: `stderr<n>.log` (by launch) and `app.log`.
 When iVim hangs, `hang.txt` has the stacks of all threads.
 
+The three modes use simulators of their own ("iVim smoke test", "… release",
+"… asan"), so they can run at the same time.
+
 `--release` (in `build/smoke-release/`) builds as for the phone: run it before
 putting anything on the phone, and after changing project settings. It has
 found bugs that debug builds hide.

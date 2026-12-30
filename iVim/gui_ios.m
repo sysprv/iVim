@@ -1239,6 +1239,22 @@ gui_mch_wait_for_chars(int wtime)
 
 
 /*
+ * Draw all of the screen again, from what vim remembers of it.
+ */
+    void
+ivim_redraw_screen(void)
+{
+    if (!gui.shell_created) {
+        return;
+    }
+    gui_mch_clear_all();
+    gui_redraw_block(0, 0, (int)Rows - 1, (int)Columns - 1, GUI_MON_NOCLEAR);
+    gui_update_cursor(TRUE, FALSE);
+    gui_mch_flush();
+}
+
+
+/*
  * The size of the view changed, e.g. because the keyboard appeared.
  *
  * Vim postpones a new size while it shows the hit-enter prompt, which would
@@ -1266,10 +1282,7 @@ ivim_resize_shell(int pixel_width, int pixel_height)
             repeat_message();
         }
         // vim doesn't draw the screen at prompts
-        gui_mch_clear_all();
-        gui_redraw_block(0, 0, (int)Rows - 1, (int)Columns - 1, GUI_MON_NOCLEAR);
-        gui_update_cursor(TRUE, FALSE);
-        gui_mch_flush();
+        ivim_redraw_screen();
     }
 }
 

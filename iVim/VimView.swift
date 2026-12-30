@@ -23,27 +23,53 @@ final class VimView: UIView {
     var char_descent: CGFloat = 0
     @objc var char_width: CGFloat = 0
     @objc var char_height: CGFloat = 0
-    lazy var ctx: CGContext = {
-        let size = self.bufferBounds.size
+    /// what vim has drawn, as large as the window: 15 MB on a big iPhone,
+    /// so there is none in the background
+    private var buffer: CGContext?
+    private(set) var bufferBounds: CGRect = .zero
+    private var isBufferReleased = false
+}
+
+extension VimView {
+    /// make the buffer if there is none or the window has another size now
+    /// (rotation); returns whether something drawn earlier is lost
+    private func updateBuffer() -> Bool {
+        let size = (self.window?.bounds ?? UIScreen.main.bounds).size
+        guard !self.isBufferReleased,
+            self.buffer == nil || size != self.bufferBounds.size else { return false }
+        let isLost = self.buffer != nil
+        self.buffer = nil // before making the new one
         UIGraphicsBeginImageContextWithOptions(size, true, 0)
         let ctx = UIGraphicsGetCurrentContext()
         UIGraphicsEndImageContext()
-        guard let result = ctx else {
-            fatalError("failed to create buffer context")
+        ctx?.translateBy(x: 0.0, y: size.height)
+        ctx?.scaleBy(x: 1.0, y: -1.0)
+        self.buffer = ctx
+        self.bufferBounds = CGRect(origin: .zero, size: size)
+        
+        return isLost
+    }
+    
+    /// nil in the background: what vim draws then is skipped, as the whole
+    /// screen is drawn by `restoreBuffer()`
+    var ctx: CGContext? {
+        if self.buffer == nil {
+            _ = self.updateBuffer()
         }
-        result.translateBy(x: 0.0, y: size.height)
-        result.scaleBy(x: 1.0, y: -1.0)
         
-        return result
-    }()
-    lazy var bufferBounds: CGRect = {
-        var result = UIScreen.main.bounds
-        let length = max(result.width, result.height)
-        result.size.width = length
-        result.size.height = length
-        
-        return result
-    }()
+        return self.buffer
+    }
+    
+    func releaseBuffer() {
+        self.isBufferReleased = true
+        self.buffer = nil
+    }
+    
+    func restoreBuffer() {
+        guard self.isBufferReleased else { return }
+        self.isBufferReleased = false
+        ivim_redraw_screen()
+    }
 }
 
 extension Thread {
@@ -115,15 +141,15 @@ extension VimView {
     @objc func resizeShell() {
         let f = self.frame
 //        print("resize shell", f)
+        let isLost = self.updateBuffer()
         ivim_resize_shell(CInt(f.width), CInt(f.height))
+        if isLost {
+            ivim_redraw_screen()
+        }
     }
     
     override func draw(_ rect: CGRect) {
-        var image: CGImage?
-        self.ctx.saveGState()
-        image = self.ctx.makeImage()
-        self.ctx.restoreGState()
-        guard let img = image,
+        guard let img = self.ctx?.makeImage(),
             let ctx = UIGraphicsGetCurrentContext()
             else { return }
         ctx.saveGState()

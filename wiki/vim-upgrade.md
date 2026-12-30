@@ -3,7 +3,7 @@ updated: 2026-12-30
 ---
 # Vim version and upgrading it
 
-`vim/` holds vim **9.2.1629** plus iVim's patches in 19 files under `src/`;
+`vim/` holds vim **9.2.1629** plus iVim's patches in 20 files under `src/`;
 everything else in it is unmodified upstream (upstream's dotfiles are left
 out). Upstream iVim shipped 8.1.2110.
 
@@ -41,6 +41,7 @@ grep for it. Keep it that way: one name, and keep hunks minimal.
 | `ex_cmds.h`, `ex_cmdidxs.h`, `cmdexpand.c` | the `:i…` commands (`:ifont`, `:ishare`, …) |
 | `evalfunc.c` | `has('ios')`, `has('ivim')`, `has('gui_ios')`; `mac`/`osx` off |
 | `feature.h`, `vim.h`, `gui.h`, `os_mac.h` | GUI enablement, CTFont as `GuiFont` (forward-declared, no CoreText include), no curses/select, no socketserver, IME hooks, `STRCPY` → `istrcpy` |
+| `regexp_nfa.c` | one pair of work buffers for all patterns ([memory](memory.md)) |
 | `version.c`, `main.c` | version text, `VimMain` entry point |
 | `blowfish.c`, `term.c`, `termlib.c`, `highlight.c`, `gui.c` | small fixes (endianness, termlib, italic, default colours) |
 

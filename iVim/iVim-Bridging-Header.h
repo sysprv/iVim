@@ -39,6 +39,7 @@ id object_of_expr(const char * expr);
 
 int VimMain(int argc, char ** argv);
 void ivim_resize_shell(int pixel_width, int pixel_height);
+void ivim_redraw_screen(void);
 void gui_update_cursor(int force, int clear_selection);
 void gui_undraw_cursor();
 void gui_send_mouse_event(int button,int x,int y, int repeated_click, unsigned int modifiers);

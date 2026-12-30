@@ -102,6 +102,7 @@ void enumerate_bufs_with_corrected(void (^task)(buf_T *, char_u *, BOOL));
 #endif
 void ivim_append_shell_cmds_matching(char_u *pat, garray_T *matches);
 
+void ivim_redraw_screen(void);
 void ivim_resize_shell(int pixel_width, int pixel_height);
 
 // input method

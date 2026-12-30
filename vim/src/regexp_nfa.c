@@ -5748,6 +5748,37 @@ match_composing(nfa_state_T *sta, int curc, int clen)
     return OK;
 }
 
+#ifdef FEAT_GUI_IOS
+// One pair of list buffers for all patterns, instead of one pair cached in
+// each: filetype detection uses hundreds of patterns, that adds up to 60 Mbyte.
+static void	*ivim_listbuf[2];
+static size_t	ivim_listbuf_size = 0;	// zero when there are none or in use
+
+/*
+ * Keep the larger of the buffers in ivim_listbuf[] and these, free the others.
+ */
+    static void
+ivim_keep_listbuf(void *buf0, void *buf1, size_t size)
+{
+    if (buf0 != NULL && buf1 != NULL && size > ivim_listbuf_size)
+    {
+	if (ivim_listbuf_size > 0)
+	{
+	    vim_free(ivim_listbuf[0]);
+	    vim_free(ivim_listbuf[1]);
+	}
+	ivim_listbuf[0] = buf0;
+	ivim_listbuf[1] = buf1;
+	ivim_listbuf_size = size;
+    }
+    else
+    {
+	vim_free(buf0);
+	vim_free(buf1);
+    }
+}
+#endif
+
 /*
  * Main matching routine.
  *
@@ -5814,6 +5845,16 @@ nfa_regmatch(
 
     // Reuse cached list buffers from prog when available (top-level call).
     // Recursive calls must allocate their own buffers.
+#ifdef FEAT_GUI_IOS
+    if (toplevel && ivim_listbuf_size >= size)
+    {
+	list[0].t = (nfa_thread_T *)ivim_listbuf[0];
+	list[1].t = (nfa_thread_T *)ivim_listbuf[1];
+	size = ivim_listbuf_size;
+	ivim_listbuf_size = 0;
+    }
+    else
+#endif
     if (toplevel && prog->listbuf[0] != NULL)
     {
 	list[0].t = (nfa_thread_T *)prog->listbuf[0];
@@ -7227,6 +7268,9 @@ nextchar:
 #endif
 
 theend:
+#ifdef FEAT_GUI_IOS
+    ivim_keep_listbuf(list[0].t, list[1].t, size);
+#else
     // Cache list buffers in prog for reuse, or free if prog already has
     // cached buffers (recursive call case).
     if (prog->listbuf[0] == NULL && list[0].t != NULL && list[1].t != NULL)
@@ -7239,6 +7283,7 @@ theend:
 	vim_free(list[0].t);
 	vim_free(list[1].t);
     }
+#endif
     vim_free(listids);
 #undef ADD_STATE_IF_MATCH
 #ifdef NFA_REGEXP_DEBUG_LOG

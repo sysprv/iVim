@@ -14,6 +14,8 @@
 # A screenshot and complete logs go to build/smoke/ (or smoke-release/,
 # smoke-asan/): what iVim wrote to stdout and stderr, by launch, and app.log,
 # the system log.  Read them, also when everything passed.
+#
+# Each mode has a simulator of its own, so they can run at the same time.
 
 set -u
 
@@ -28,9 +30,10 @@ APP=
 BUILD_OPTIONS=()
 CONFIGURATION=Debug
 case ${1:-} in
---release) OUT="$OUT-release"; CONFIGURATION=Release
-    BUILD_OPTIONS=(ONLY_ACTIVE_ARCH=YES) ;;
---asan) OUT="$OUT-asan"; BUILD_OPTIONS=(-enableAddressSanitizer YES) ;;
+--release) OUT="$OUT-release"; SIM_NAME="$SIM_NAME release"
+    CONFIGURATION=Release; BUILD_OPTIONS=(ONLY_ACTIVE_ARCH=YES) ;;
+--asan) OUT="$OUT-asan"; SIM_NAME="$SIM_NAME asan"
+    BUILD_OPTIONS=(-enableAddressSanitizer YES) ;;
 *) APP=${1:-} ;;
 esac
 FAILED=0

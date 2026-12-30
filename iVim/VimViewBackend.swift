@@ -39,9 +39,10 @@ extension VimView {
     
     private typealias DrawTask = (CGContext) -> CGRect
     private func draw(_ task: DrawTask) {
-        self.ctx.saveGState()
-        let rect = task(self.ctx)
-        self.ctx.restoreGState()
+        guard let ctx = self.ctx else { return }
+        ctx.saveGState()
+        let rect = task(ctx)
+        ctx.restoreGState()
         self.markRectNeedsDisplay(rect)
     }
     
