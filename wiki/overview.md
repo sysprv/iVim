@@ -36,8 +36,8 @@ passes the [smoke test](testing.md#smoke-test); the phone still has 9.2.1135. Op
 - Deployment target iOS 15 (ios_system needs 14, ivish is built for 15).
 - Long-lived: the user plans to use iVim for years; nothing goes upstream
   and this fork is the only upstream. Plan: [seams](seams.md).
-- Python: wanted, tried out successfully ([seams](seams.md#python)). Lua
-  (never) and iplug: not wanted.
+- Python: `:py3` only ([python](python.md)). Lua (never) and iplug: not
+  wanted.
 
 ## Environment
 

@@ -17,8 +17,8 @@ keyboard, the cursor no longer flickers with `blinkon0`, `:q` quits
 again, `:terminal`/ivish and external commands build against the
 current upstream ios_system (see "Building this fork" below) and get
 vim's environment for commands, and vim itself is updated from 8.1 to
-9.2. It's built for my own use (own bundle ids, no App Group or iCloud,
-distributed to myself via TestFlight); Python isn't included yet.
+9.2, with Python 3.15 for `:py3`. It's built for my own use (own bundle
+ids, no App Group or iCloud, distributed to myself via TestFlight).
 
 Type `:help ios` in iVim for more detailed information.
 
@@ -53,7 +53,7 @@ After an app termination, iVim restores the last editing session automatically o
 
 ### External commands
 
-iVim includes some useful external commands that you are familiar with and integrates powerful scripting languages such as Python and Lua. With +terminal feature enabled and a simple shell named "ivish" included, you can run the commands in terminal windows like on a computer.
+iVim includes some useful external commands that you are familiar with and supports Python 3 (`:py3`) in scripts and plugins. With +terminal feature enabled and a simple shell named "ivish" included, you can run the commands in terminal windows like on a computer.
 
 ### Plugins Management
 
@@ -84,7 +84,7 @@ This downloads [ios_system](https://github.com/holzschu/ios_system) and
 builds [ivish](https://github.com/terrychou/ivish), patched to work with
 upstream ios_system. Re-running it only redoes what changed.
 
-Python is not included yet.
+It also downloads the official iOS build of Python from python.org.
 
 ## Quick tips
 

@@ -59,6 +59,7 @@
 		71D0EC8AB6A076DC5B117914 /* help.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECE70797E6F76E21163F /* help.c */; };
 		71D0EC7F79CD7A8ED9DBC9A5 /* highlight.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC10ECAC24ECB2C100B7 /* highlight.c */; };
 		71D0EC03D70B1079468A6F28 /* if_cscope.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECD3223C987861C8D03B /* if_cscope.c */; };
+		71D0ECE6F07F27A024120024 /* if_python3.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC7360EFCB1CAEEBC86D /* if_python3.c */; settings = {COMPILER_FLAGS = "-I\"$(PROJECT_DIR)/Frameworks/Python.xcframework/$(PYTHON_SLICE)/Python.framework/Headers\""; }; };
 		71D0EC724509613B84ACABAA /* image.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECF01054E4BC0E78FED2 /* image.c */; };
 		71D0ECE3DDFB2F1542A1276E /* image_kitty.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECE13BDB492D33A1B61D /* image_kitty.c */; };
 		71D0EC68B65781BD5CF9A570 /* image_sixel.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECC53424B33447F6F330 /* image_sixel.c */; };
@@ -151,6 +152,7 @@
 		71D0ECBCD31E3C698B7050EB /* xpatience.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC6BD482DCDABAEFFDA8 /* xpatience.c */; settings = {COMPILER_FLAGS = "-fno-modules"; }; };
 		71D0ECE6E1DE534BA2F97B96 /* xprepare.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC8625A9E6614CA132F8 /* xprepare.c */; };
 		71D0EC17F80540829426B597 /* xutils.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECFA41984DFD63F7E5C7 /* xutils.c */; };
+		1D0E5A7B2F10000000000005 /* Python.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1D0E5A7B2F10000000000004 /* Python.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		1D0E5A7B2F10000000000003 /* vimfiles in Resources */ = {isa = PBXBuildFile; fileRef = 1D0E5A7B2F10000000000002 /* vimfiles */; };
 		DE2385862372A59D00A37420 /* files.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = DE2385842372A59D00A37420 /* files.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		DE2385892372A5F400A37420 /* commandDictionary.plist in Resources */ = {isa = PBXBuildFile; fileRef = DE2385872372A5F300A37420 /* commandDictionary.plist */; };
@@ -315,6 +317,7 @@
 				DEFC96F82388CFAE000F22CE /* text.framework in Embed Frameworks */,
 				DE2385862372A59D00A37420 /* files.framework in Embed Frameworks */,
 				DE7FD20B239B4B0C00ADFE2F /* ios_system.framework in Embed Frameworks */,
+				1D0E5A7B2F10000000000005 /* Python.xcframework in Embed Frameworks */,
 				DEBE92E4238CFD09008F2964 /* awk.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
@@ -334,6 +337,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1D0E5A7B2F10000000000007 /* python */ = {isa = PBXFileReference; lastKnownFileType = folder; path = python; sourceTree = "<group>"; };
 		71D0ECDEA140CB0B9FA8DC7B /* alloc.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = alloc.c; path = vim/src/alloc.c; sourceTree = SOURCE_ROOT; };
 		71D0ECA3A75A4F9E83B037DB /* arabic.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = arabic.c; path = vim/src/arabic.c; sourceTree = SOURCE_ROOT; };
 		71D0EC377A5A903E672EAADA /* arglist.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = arglist.c; path = vim/src/arglist.c; sourceTree = SOURCE_ROOT; };
@@ -386,6 +390,7 @@
 		71D0ECE70797E6F76E21163F /* help.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = help.c; path = vim/src/help.c; sourceTree = SOURCE_ROOT; };
 		71D0EC10ECAC24ECB2C100B7 /* highlight.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = highlight.c; path = vim/src/highlight.c; sourceTree = SOURCE_ROOT; };
 		71D0ECD3223C987861C8D03B /* if_cscope.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = if_cscope.c; path = vim/src/if_cscope.c; sourceTree = SOURCE_ROOT; };
+		71D0EC7360EFCB1CAEEBC86D /* if_python3.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = if_python3.c; path = vim/src/if_python3.c; sourceTree = SOURCE_ROOT; };
 		71D0ECF01054E4BC0E78FED2 /* image.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = image.c; path = vim/src/image.c; sourceTree = SOURCE_ROOT; };
 		71D0ECE13BDB492D33A1B61D /* image_kitty.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = image_kitty.c; path = vim/src/image_kitty.c; sourceTree = SOURCE_ROOT; };
 		71D0ECC53424B33447F6F330 /* image_sixel.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = image_sixel.c; path = vim/src/image_sixel.c; sourceTree = SOURCE_ROOT; };
@@ -478,6 +483,7 @@
 		71D0EC6BD482DCDABAEFFDA8 /* xpatience.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = xpatience.c; path = vim/src/xdiff/xpatience.c; sourceTree = SOURCE_ROOT; };
 		71D0EC8625A9E6614CA132F8 /* xprepare.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = xprepare.c; path = vim/src/xdiff/xprepare.c; sourceTree = SOURCE_ROOT; };
 		71D0ECFA41984DFD63F7E5C7 /* xutils.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = xutils.c; path = vim/src/xdiff/xutils.c; sourceTree = SOURCE_ROOT; };
+		1D0E5A7B2F10000000000004 /* Python.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = Python.xcframework; path = Frameworks/Python.xcframework; sourceTree = "<group>"; };
 		1D0E5A7B2F10000000000001 /* include */ = {isa = PBXFileReference; lastKnownFileType = folder; path = include; sourceTree = "<group>"; };
 		1D0E5A7B2F10000000000002 /* vimfiles */ = {isa = PBXFileReference; lastKnownFileType = folder; path = vimfiles; sourceTree = "<group>"; };
 		DE070C0E238F7A5400854625 /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
@@ -755,6 +761,7 @@
 				71D0ECE70797E6F76E21163F /* help.c */,
 				71D0EC10ECAC24ECB2C100B7 /* highlight.c */,
 				71D0ECD3223C987861C8D03B /* if_cscope.c */,
+				71D0EC7360EFCB1CAEEBC86D /* if_python3.c */,
 				71D0ECF01054E4BC0E78FED2 /* image.c */,
 				71D0ECE13BDB492D33A1B61D /* image_kitty.c */,
 				71D0ECC53424B33447F6F330 /* image_sixel.c */,
@@ -940,6 +947,7 @@
 				DEC1D03023474F9B008DB801 /* runtime */,
 				DEC1D02E2347455A008DB801 /* gui_ios.m */,
 				1D0E5A7B2F10000000000001 /* include */,
+				1D0E5A7B2F10000000000007 /* python */,
 				1D0E5A7B2F10000000000002 /* vimfiles */,
 				DE7BB52F226D5F4D00C27610 /* Scenes Keeper */,
 				DEF17D7E20B3BA0900FE0693 /* Old Documents */,
@@ -1173,6 +1181,7 @@
 				DE47B2EC2373E62E003D5BBE /* shell.framework */,
 				DE2385842372A59D00A37420 /* files.framework */,
 				DE57BCAD23726B2C005DBC4B /* ios_system.framework */,
+				1D0E5A7B2F10000000000004 /* Python.xcframework */,
 				DEBE45732281604D00E04A08 /* StoreKit.framework */,
 			);
 			name = Frameworks;
@@ -1240,6 +1249,7 @@
 				DE531AF01F20941100D71DB3 /* Resources */,
 				DEEAD1881F23005600B4CAC9 /* Embed App Extensions */,
 				DE57BCB023726B2D005DBC4B /* Frameworks */,
+				1D0E5A7B2F10000000000006 /* Python library */,
 				DE23858323729FD200A37420 /* Embed Frameworks */,
 			);
 			buildRules = (
@@ -1427,6 +1437,26 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		1D0E5A7B2F10000000000006 /* Python library */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/Frameworks/Python.xcframework/stamp",
+				"$(PROJECT_DIR)/iVim/python/sitecustomize.py",
+			);
+			name = "Python library";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/python/stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "# the standard library into the app, its binary modules as frameworks\nset -e\n. \"$PROJECT_DIR/Frameworks/Python.xcframework/build/utils.sh\"\ninstall_python Frameworks/Python.xcframework\ncp \"$SCRIPT_INPUT_FILE_1\" \"$CODESIGNING_FOLDER_PATH\"/python/lib/python3.*/site-packages/\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		DE531AEE1F20941100D71DB3 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1484,6 +1514,7 @@
 				71D0EC8AB6A076DC5B117914 /* help.c in Sources */,
 				71D0EC7F79CD7A8ED9DBC9A5 /* highlight.c in Sources */,
 				71D0EC03D70B1079468A6F28 /* if_cscope.c in Sources */,
+				71D0ECE6F07F27A024120024 /* if_python3.c in Sources */,
 				71D0EC724509613B84ACABAA /* image.c in Sources */,
 				71D0ECE3DDFB2F1542A1276E /* image_kitty.c in Sources */,
 				71D0EC68B65781BD5CF9A570 /* image_sixel.c in Sources */,
@@ -1891,6 +1922,8 @@
 				MARKETING_VERSION = 2.15;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.sysprv.ivim;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PYTHON_SLICE = "ios-arm64";
+				"PYTHON_SLICE[sdk=iphonesimulator*]" = "ios-arm64_x86_64-simulator";
 				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/$(PROJECT_NAME)/iVim-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				WARNING_CFLAGS = (
@@ -1932,6 +1965,8 @@
 				MARKETING_VERSION = 2.15;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.sysprv.ivim;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PYTHON_SLICE = "ios-arm64";
+				"PYTHON_SLICE[sdk=iphonesimulator*]" = "ios-arm64_x86_64-simulator";
 				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/$(PROJECT_NAME)/iVim-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				WARNING_CFLAGS = (

@@ -132,3 +132,9 @@ vim-upgrade, seams (now with a status section) updated.
 
 Upgraded with the new `scripts/update-vim.sh`; vim-upgrade rewritten around
 it.
+
+## [2026-12-30] update | Python 3.15.3
+
+`:py3` works, from python.org's iOS build; new page python. Tested with the
+user's own config too (notes in user-setup). README, build, overview,
+known-issues and seams updated.

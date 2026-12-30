@@ -9,7 +9,9 @@
 #   ivish-upstream-ios_system.patch applied (the original was built
 #   against an unpublished, modified ios_system)
 #
-# Without Frameworks/, iVim builds as "lite": no external commands.
+# and python's official iOS build, for :py3.
+#
+# iVim doesn't build without them.
 #
 # Needs: Xcode, git, curl, unzip.  Usage: scripts/fetch-frameworks.sh
 
@@ -19,6 +21,9 @@ IOS_SYSTEM_VERSION=v3.0.6
 IOS_SYSTEM_FRAMEWORKS="ios_system files shell text tar awk"
 IVISH_REPO=https://github.com/terrychou/ivish.git
 IVISH_COMMIT=5647a86
+# checksum of the archive signed on python.org; updating: wiki/python.md
+PYTHON_VERSION=3.15.3
+PYTHON_SHA256=0b397be1701f9a82169a0105fb726ec094b42cf0c8e8e53a0a23eb459481278e
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -45,6 +50,39 @@ for f in $IOS_SYSTEM_FRAMEWORKS; do
 done
 curl -fsSL -o "$ROOT/Resources/commandDictionary.plist" \
     "$RELEASES/commandDictionary.plist"
+
+echo "== python $PYTHON_VERSION"
+PYTHON_STAMP="$PYTHON_SHA256 trim-1"    # raise after changing what is removed
+if [ "$(cat "$FW/Python.xcframework/stamp" 2>/dev/null)" = "$PYTHON_STAMP" ]; then
+    echo "   Python.xcframework (up to date)"
+else
+    tgz="$WORK/python-$PYTHON_VERSION-iOS.tar.gz"
+    [ -f "$tgz" ] || { curl -fsSL -o "$tgz.part" \
+        "https://www.python.org/ftp/python/$PYTHON_VERSION/python-$PYTHON_VERSION-iOS-XCframework.tar.gz" &&
+        mv "$tgz.part" "$tgz"; }
+    echo "$PYTHON_SHA256  $tgz" | shasum -a 256 -c - >/dev/null || {
+        echo "wrong checksum: $tgz" >&2
+        exit 1
+    }
+    rm -rf "$WORK/python" "$FW/Python.xcframework"
+    mkdir "$WORK/python"
+    tar xzf "$tgz" -C "$WORK/python" Python.xcframework
+    # leave out what is no use in iVim: python's own tests (most of its size),
+    # Tk programs, pip's installer, and compiled modules, which don't survive
+    # packaging (VimAppDelegate.swift sets a cache folder for them)
+    (
+        cd "$WORK/python/Python.xcframework"
+        find . -type d -name __pycache__ -prune -exec rm -rf {} +
+        find . -name '_test*.so' -o -name '_ctypes_test*.so' \
+            -o -name '_xxtest*.so' -o -name 'xx*.so' | xargs rm -f
+        cd lib/python3.*
+        rm -rf test idlelib tkinter turtledemo turtle.py ensurepip
+    )
+    echo "$PYTHON_STAMP" > "$WORK/python/Python.xcframework/stamp"
+    mv "$WORK/python/Python.xcframework" "$FW/"
+    rm -rf "$WORK/python"
+    echo "   Python.xcframework"
+fi
 
 echo "== ivish $IVISH_COMMIT"
 PATCH="$ROOT/scripts/ivish-upstream-ios_system.patch"

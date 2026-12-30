@@ -18,9 +18,14 @@ SRC = os.path.join(ROOT, "vim/src")
 # in BASIC_SRC, but not for iOS
 SKIP = {"auto/pathdef.c", "cairo.c", "hardcopy_pango.c", "if_xcmdsrv.c"}
 # not in BASIC_SRC, but needed (optional features, no curses library)
-EXTRA = ["channel.c", "gui.c", "job.c", "termlib.c"]
-# struct entry clashes with Darwin's search.h under clang modules
-FLAGS = {"xdiff/xpatience.c": "-fno-modules"}
+EXTRA = ["channel.c", "gui.c", "if_python3.c", "job.c", "termlib.c"]
+FLAGS = {
+    # struct entry clashes with Darwin's search.h under clang modules
+    "xdiff/xpatience.c": "-fno-modules",
+    # only this file sees python's headers; PYTHON_SLICE is a build setting
+    "if_python3.c": '-I\\"$(PROJECT_DIR)/Frameworks/Python.xcframework/'
+                    '$(PYTHON_SLICE)/Python.framework/Headers\\"',
+}
 
 # every object made here has an id with this prefix, so they can be replaced
 PREFIX = "71D0EC"

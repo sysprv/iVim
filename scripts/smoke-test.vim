@@ -11,7 +11,7 @@
 
 let s:tests = ['Startup', 'Features', 'System', 'SystemList', 'ShellError',
       \ 'ReadShellCommand', 'Pipe', 'Job', 'Ctags', 'Terminal', 'Guifont',
-      \ 'WriteFile', 'Runtime']
+      \ 'WriteFile', 'Runtime', 'Python']
 
 " errors shown while starting (E484: ..., Error detected ...)
 func s:Startup() abort
@@ -115,6 +115,29 @@ func s:Runtime() abort
   call assert_equal('c', &filetype)
   call assert_equal('c', get(b:, 'current_syntax', ''))
   bwipeout
+endfunc
+
+" the library, binary modules, the vim module, and a plugin that uses python
+func s:Python() abort
+  call assert_equal(1, has('python3'))
+  call assert_equal('ios', py3eval('__import__("sys").platform'))
+  call assert_match('/iVim.app/iVim$', py3eval('__import__("sys").executable'))
+  py3 import ctypes, hashlib, json, sqlite3, ssl, zlib, vim
+  call assert_equal([1, #{a: 'å'}], py3eval('json.loads("[1, {\"a\": \"å\"}]")'))
+  call assert_equal(64, py3eval('len(hashlib.sha256(b"x").hexdigest())'))
+  call assert_equal([[2]], py3eval(
+        \ '[list(r) for r in sqlite3.connect(":memory:").execute("select 1+1")]'))
+  new
+  py3 vim.current.buffer[:] = ['b', 'a']
+  py3do return line.upper()
+  call assert_equal(['B', 'A'], getline(1, '$'))
+  call assert_fails('py3 raise ValueError("no")', 'Traceback')
+  set filetype=python
+  let g:pythoncomplete_allow_import = 1
+  call setline(1, ['import os', 'os.'])
+  call cursor(2, 3)
+  call assert_match('getcwd', string(python3complete#Complete(0, 'getcw')))
+  bwipeout!
 endfunc
 
 func s:Log(line) abort

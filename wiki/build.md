@@ -9,7 +9,7 @@ updated: 2026-12-30
 
 Required before the first build: the project references the frameworks and
 Xcode refuses to build without them (there is no "lite" build any more). It
-downloads the pinned [ios_system](ios-system.md) release (ios_system, files,
+downloads [python](python.md) and the pinned [ios_system](ios-system.md) release (ios_system, files,
 shell, text, tar, awk xcframeworks and `commandDictionary.plist`) and builds
 [ivish](ivish.md) from a pinned commit plus
 `scripts/ivish-upstream-ios_system.patch`, into `Frameworks/` and

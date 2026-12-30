@@ -43,6 +43,11 @@ updated: 2026-12-30
   into more rows than are left; `number` changes wrapping, so it comes
   and goes. Plain vim behaviour; `smoothscroll` removes it (tested on the
   simulator, 2026-10-06).
+- Tested with a copy of the config on the simulator (2026-12-30, vim 9.2.1629
+  with python): starts, font and colours apply, `UserUtcNow()`, `:UC`, `:UN`
+  work. Two bugs in the config itself, not iVim's: `UserNsUtcPy()` doesn't
+  zero-pad the fraction (`{tm_frac:09d}` would), and `UserUniNames()` fails
+  for control characters (`join()` on a string, E1529).
 - Files: Working Copy links repos into iVim's folder via the Files app
   (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`). An empty
   or dot-files-only Documents folder doesn't show up in Files.

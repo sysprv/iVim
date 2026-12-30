@@ -54,21 +54,8 @@ Found by reading `ios_term.m`, not reproduced:
 
 ### python
 
-Spike in the same scratch copy: python.org's official iOS package (3.15.3,
-minimum iOS 13) with vim's unmodified `if_python3.c`. Worked on the
-simulator: `has('python3')`, `py3eval()`, the `vim` module, `json`, `math`,
-`sqlite3`, `ssl`, `_hashlib`. `subprocess` doesn't: "ios does not support
-processes".
-
-- Changes needed: headers from the package instead of 3.7.1, and
-  `DYNAMIC_PYTHON3_DLL` = `@rpath/Python.framework/Python`.
-- iOS wants each binary module as its own framework; the package's
-  `install_python` script does that (about 70 of them).
-- The standard library is 239 MB on the simulator, 176 MB of it python's own
-  tests, which can be left out.
-- Not tried: the phone (signing), TestFlight.
-- Scope (user, 2026-12-30): `:py3` inside vim only; no `python3` shell
-  command, no pip packages.
+Included since: see [python](python.md). The spike that showed it works used
+vim's `if_python3.c` unmodified, so this seam is only build setup.
 
 ## Status (keep this current)
 
@@ -76,9 +63,9 @@ Working order set by the user (2026-12-30): integrate first, then bugs. Per
 step: change, `scripts/smoke-test.sh`, review the diff, update the wiki,
 commit locally. No pushing; ask before anything goes to the phone.
 
-- Done: steps 1 to 4 (vim is at 9.2.1629; not on the phone yet).
-- Next: step 5.
-- After that, the bugs found by the smoke test ([known-issues](known-issues.md)),
+- Done: steps 1 to 5 (vim 9.2.1629, python 3.15.3). Tested on the simulator
+  only; a signed release archive builds. Not on the phone or TestFlight yet.
+- Next: the bugs found by the smoke test ([known-issues](known-issues.md)),
   starting with the terminal wipe that kills iVim.
 
 ## Plan
@@ -92,8 +79,7 @@ commit locally. No pushing; ask before anything goes to the phone.
 4. **`scripts/update-vim.sh`**: done ([vim-upgrade](vim-upgrade.md)). A script
    rather than a vendor branch, because squashing would lose the merge
    history.
-5. **python3**: pinned download with checksum in `fetch-frameworks.sh`, a
-   build phase for the modules, standard library without tests.
+5. **python3**: done ([python](python.md)).
 6. **ivish and `ios_term.m`**: keep our own copy of ivish; fix the lock and
    the wait loop. Check the missing ivish licence first, since the repo is
    public.

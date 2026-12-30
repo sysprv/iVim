@@ -28,7 +28,8 @@ updated: 2026-12-30
   ([ios-system](ios-system.md)).
 - **"Share with iVim"** shows in share sheets but can't work (no App
   Group, by choice).
-- **Python** isn't included (planned); lua and iplug not wanted.
+- **`false`, `cut`, `ssh`, `curl` and other commands** aren't included; lua
+  and iplug aren't wanted.
 - **Downgrading from a vim 9.2 build to an 8.1 build** leaves junk files
   in `Library/ivim/scenes` (named like `_splitbelow = &splitbelow`): 9.2
   writes the auto-restore session as vim9script, and 8.1 reads

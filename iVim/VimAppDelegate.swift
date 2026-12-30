@@ -146,8 +146,19 @@ extension AppDelegate { // env setup
         
         // setup shell
         self.setupShell(homePath: docDir, resPath: resPath)
+        self.setupPython(resPath: resPath)
         
         return true
+    }
+    
+    // for :py3; the library is put in the app by the "Python library" phase
+    private func setupPython(resPath: String) {
+        vim_setenv("PYTHONHOME", resPath + "/python")
+        // compiled modules: python can't write them next to the sources
+        let caches = NSSearchPathForDirectoriesInDomains(.cachesDirectory,
+                                                         .userDomainMask,
+                                                         true)[0]
+        vim_setenv("PYTHONPYCACHEPREFIX", caches + "/python")
     }
     
     private func setupShell(homePath: String, resPath: String) {
