@@ -1,5 +1,5 @@
 ---
-updated: 2026-09-28
+updated: 2026-12-30
 ---
 # ios_system and the one-process model
 
@@ -13,7 +13,7 @@ everything runs inside the iVim process:
 - `fork()` only hands out a fake pid; vim's `os_unix.c` runs the "child" and
   "parent" branches one after the other on iOS.
 - stdio is thread-local (`thread_stdout` etc.); `printf`, `write`, `exit`
-  are macro-redirected (`vim/src/iviminclude/ios_system/ios_error.h`).
+  are macro-redirected (`iVim/include/ios_error.h`).
 - cwd and environment live in "sessions"; `currentSession` is a single
   global, sessions are keyed by the *pointer* passed to
   `ios_switchSession()`, and switching `chdir()`s to the session's

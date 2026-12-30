@@ -1,5 +1,5 @@
 ---
-updated: 2026-09-28
+updated: 2026-12-30
 ---
 # Vim version and upgrading it
 
@@ -36,7 +36,6 @@ grep for it. Keep it that way: one name, and keep hunks minimal.
 
 | File | What |
 |---|---|
-| `gui_ios.m`, `proto/gui_ios.pro` | the iOS GUI (iVim's own file) |
 | `os_unix.c` | the ios_system process model: fork runs both branches, `ios_term_*` hooks, no pty, `waitpid` → `ios_term_waitpid`, `mch_exit` → `ios_term_exit_process`, no shell wildcard expansion; see [ios-system](ios-system.md) |
 | `channel.c`, `job.c` | register channels with the GUI; terminal input via `ios_term_handle_channel_input`; `ivim_read_channel`, `ivim_cleanup_existing_jobs` (split across both files since 9.x moved jobs to `job.c`) |
 | `getchar.c` | calls `ivim_cleanup_existing_jobs()` |
@@ -45,7 +44,11 @@ grep for it. Keep it that way: one name, and keep hunks minimal.
 | `feature.h`, `vim.h`, `gui.h`, `os_mac.h` | GUI enablement, CTFont as `GuiFont` (forward-declared, no CoreText include), no curses/select, no socketserver, IME hooks, `STRCPY` → `istrcpy` |
 | `version.c`, `main.c` | version text, `VimMain` entry point |
 | `blowfish.c`, `term.c`, `termlib.c`, `highlight.c`, `gui.c` | small fixes (endianness, termlib, italic, default colours) |
-| `runtime/doc/` | `os_ios.txt`, `ios_commands.txt`, … plus index/tags entries |
+
+iVim's own files are outside `vim/`: the iOS GUI in `iVim/gui_ios.m` and
+`iVim/include/gui_ios.pro`, the help pages in `iVim/vimfiles/` (in the app:
+`$VIM/vimfiles`, which vim searches by default; run `:helptags` on its `doc/`
+after editing). `runtime/` is unmodified upstream.
 
 Feature defines live in `iVim/ios_prefix.h` (no autoconf). `xdiff/xpatience.c`
 is compiled with `-fno-modules` (per-file flag in the project).

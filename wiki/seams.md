@@ -70,15 +70,25 @@ processes".
 - Scope (user, 2026-12-30): `:py3` inside vim only; no `python3` shell
   command, no pip packages.
 
+## Status (keep this current)
+
+Working order set by the user (2026-12-30): integrate first, then bugs. Per
+step: change, `scripts/smoke-test.sh`, review the diff, update the wiki,
+commit locally. No pushing; ask before anything goes to the phone.
+
+- Done: steps 1 to 3.
+- Next: step 4 with the newest vim (rehearsed with 9.2.1629), then step 5.
+- After that, the bugs found by the smoke test ([known-issues](known-issues.md)),
+  starting with the terminal wipe that kills iVim.
+
 ## Plan
 
 1. **Smoke test script**: done, see [testing](testing.md#smoke-test).
    Everything below relies on it.
-2. **Cut dead code**: Lua (`if_lua.c`, headers, framework references),
-   python 3.7 headers and references, `.travis.yml`, `.lgtm.yml`.
-3. **Only upstream files in `vim/`**: move `gui_ios.m`, `gui_ios.pro` and
-   `iviminclude/` to `iVim/`; drop our edits to `runtime/doc/index.txt`. The
-   iOS help pages stay as listed additions.
+2. **Cut dead code**: done (Lua, python 3.7, 3,300 unused project entries,
+   commands in the completion list that iVim doesn't have).
+3. **Only upstream files in `vim/`**: done; it differs from upstream only in
+   the 20 patched files in `src/` ([vim-upgrade](vim-upgrade.md)).
 4. **`scripts/update-vim.sh <tag>`**: the three-way merge, regenerated files
    and the project's source list, plus a check that `vim/` differs from the
    pristine tag only in an allowed list of files. A script rather than a

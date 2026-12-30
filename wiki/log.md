@@ -121,3 +121,9 @@ seams. overview: long-lived fork, no Lua.
 `scripts/smoke-test.sh`, described in testing. Writing it turned up four bugs,
 now in known-issues; the worst: killing a job or wiping a running terminal
 kills iVim.
+
+## [2026-12-30] update | Only upstream files in vim/
+
+Lua and python 3.7 removed; iVim's GUI, headers and help pages moved to
+`iVim/`; the project's vim file list is generated. build, ios-system,
+vim-upgrade, seams (now with a status section) updated.

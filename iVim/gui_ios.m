@@ -1003,7 +1003,7 @@ static NSArray<NSString *> *available_shell_cmds() {
     if (cmds == NULL) {
         NSURL *cPath = [[[NSBundle mainBundle] resourceURL]
                         URLByAppendingPathComponent:
-                        @"runtime/doc/ios_shell_cmds"];
+                        @"vimfiles/ios_shell_cmds"];
         NSError *err;
         NSString *content = [NSString
                              stringWithContentsOfURL:cPath
