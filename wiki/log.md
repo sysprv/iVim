@@ -109,3 +109,15 @@ testing, user-setup and CLAUDE.md updated.
 ## [2026-12-30] update | Scene lifecycle
 
 Fixed the launch crash of builds made with the iOS 27 SDK; see fixes.
+
+## [2026-12-30] query | Seams review
+
+Compared `vim/` with the pristine tag, rehearsed the upgrade to 9.2.1629 and
+tried python 3.15.3 in a scratch copy; findings and plan in the new page
+seams. overview: long-lived fork, no Lua.
+
+## [2026-12-30] update | Smoke test
+
+`scripts/smoke-test.sh`, described in testing. Writing it turned up four bugs,
+now in known-issues; the worst: killing a job or wiping a running terminal
+kills iVim.

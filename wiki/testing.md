@@ -3,9 +3,29 @@ updated: 2026-12-30
 ---
 # Testing
 
-## Scripted tests inside vim (preferred)
+## Smoke test
 
-Don't drive the simulator with osascript/System Events keystrokes: the
+    scripts/smoke-test.sh [iVim.app]
+
+Run it before every commit that touches code, and after every upgrade. It
+builds iVim (or takes a simulator build), installs it on a simulator of its
+own ("iVim smoke test", created when missing) and prints ok/FAIL per check;
+exit status 0 means all passed. About 50 s. Logs and a screenshot go to
+`build/smoke/`; look at the screenshot for layout problems, which it doesn't
+check.
+
+- `scripts/smoke-test.vim` runs inside iVim: features, `system()`, `:!`,
+  jobs, `:terminal` with ivish, `:ictags`, guifont, files, runtime. Add new
+  checks there: a `s:Name()` function plus its name in `s:tests`.
+- `scripts/smoke-test.sh` checks the app around it: opening files (while
+  running and at launch), background, session restore, quitting, crashes.
+
+Not covered: the keyboard, taps, the phone. In scripts, wait with timers and
+not with `:sleep` ([known-issues](known-issues.md)).
+
+## Scripted tests inside vim
+
+For anything beyond the smoke test. Don't drive the simulator with osascript/System Events keystrokes: the
 Mac's Norwegian layout and simulator shortcuts garble them (lost `:`,
 dropped spaces, the app sent to the home screen). Instead:
 

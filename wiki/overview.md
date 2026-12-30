@@ -34,7 +34,10 @@ works on the simulator and on the phone (since TestFlight build 3). Open problem
 - Export compliance: `ITSAppUsesNonExemptEncryption = NO` (vim's file
   encryption declared exempt, the user's decision).
 - Deployment target iOS 15 (ios_system needs 14, ivish is built for 15).
-- Python: wanted, not done. Lua and iplug: not wanted.
+- Long-lived: the user plans to use iVim for years; nothing goes upstream
+  and this fork is the only upstream. Plan: [seams](seams.md).
+- Python: wanted, tried out successfully ([seams](seams.md#python)). Lua
+  (never) and iplug: not wanted.
 
 ## Environment
 

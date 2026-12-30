@@ -13,8 +13,9 @@ TestFlight app "iVim sysprv fork". Details live in the wiki (below); read
   `platform=iOS Simulator,name=iPhone 17 Pro Max` or the device
   (`-allowProvisioningUpdates`). The user's iPhone runs iOS 27. More:
   `wiki/build.md`; on a new Mac, `wiki/new-mac.md`.
-- Test behaviour with vim scripts sourced from the app's `.vimrc`, not
-  osascript keystrokes; see `wiki/testing.md`.
+- Run `scripts/smoke-test.sh` after code changes. Test other behaviour with
+  vim scripts sourced from the app's `.vimrc`, not osascript keystrokes; see
+  `wiki/testing.md`.
 - Ask the user before writing anything to the phone
   (`devicectl device copy to`): it has destroyed data before and there is
   no undo. Never use `--remove-existing-content` on the app container.

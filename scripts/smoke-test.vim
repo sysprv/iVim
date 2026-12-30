@@ -1,0 +1,182 @@
+" Runs inside iVim, sourced from .vimrc by scripts/smoke-test.sh.
+" Test functions are called in the order below; they use vim's assert_*().  To
+" wait for something, a test returns a list of steps [condition, command]: the
+" command runs when the condition is true.  (Not with :sleep: iVim doesn't read
+" the output of running commands meanwhile.)
+" Results go to ~/smoke.out: "ok <name>" or "FAIL <name>: <why>", then "done".
+"
+" ~/smoke.state is rewritten all the time with "<pid>|<file>|<buffers>", so
+" that the shell script can see what vim is doing.  When ~/smoke.quit exists,
+" vim quits.
+
+let s:tests = ['Startup', 'Features', 'System', 'SystemList', 'ShellError',
+      \ 'ReadShellCommand', 'Pipe', 'Job', 'Ctags', 'Terminal', 'Guifont',
+      \ 'WriteFile', 'Runtime']
+
+" errors shown while starting (E484: ..., Error detected ...)
+func s:Startup() abort
+  call assert_notmatch('\<E\d\+:', execute('messages'))
+endfunc
+
+func s:Features() abort
+  for l:f in ['ivim', 'ios', 'gui_ios', 'gui_running', 'terminal', 'job',
+        \ 'channel', 'timers', 'reltime', 'termguicolors', 'vim9script']
+    call assert_equal(1, has(l:f), l:f)
+  endfor
+  for l:f in ['mac', 'osx', 'clientserver']
+    call assert_equal(0, has(l:f), l:f)
+  endfor
+endfunc
+
+func s:System() abort
+  call assert_equal("hi\n", system('echo hi'))
+  call assert_equal(0, v:shell_error)
+endfunc
+
+func s:SystemList() abort
+  call assert_equal("a  b\n", system(['echo', 'a  b']))
+endfunc
+
+func s:ShellError() abort
+  call system('ls /no/such/dir')
+  call assert_notequal(0, v:shell_error)
+endfunc
+
+" also: no colour codes from ls (command environment)
+func s:ReadShellCommand() abort
+  call mkdir($HOME .. '/smoke.d/sub', 'p')
+  new
+  silent read !ls smoke.d
+  call assert_equal(['', 'sub'], getline(1, '$'))
+  bwipeout!
+endfunc
+
+func s:Pipe() abort
+  new
+  call setline(1, ['b', 'a'])
+  silent %!sort
+  call assert_equal(['a', 'b'], getline(1, '$'))
+  bwipeout!
+endfunc
+
+func s:Job() abort
+  let g:smoke_out = []
+  let g:smoke_exit = -1
+  call job_start(['echo', 'from job'], #{
+        \ out_cb: {_, l -> add(g:smoke_out, l)},
+        \ exit_cb: {_, s -> execute('let g:smoke_exit = ' .. s)}})
+  return [['g:smoke_exit != -1 && !empty(g:smoke_out)',
+        \ 'call assert_equal([["from job"], 0], [g:smoke_out, g:smoke_exit])']]
+endfunc
+
+func s:Ctags() abort
+  call writefile(['int smoke(void) { return 0; }'], 'smoke.c')
+  silent ictags -f smoke.tags smoke.c
+  call assert_match('\nsmoke\t', "\n" .. join(readfile('smoke.tags'), "\n"))
+endfunc
+
+func s:TermText() abort
+  return join(map(range(1, 10), 'term_getline(s:term, v:val)'), "\n")
+endfunc
+
+" don't wipe out a running terminal here: that kills iVim (known issue)
+func s:Terminal() abort
+  let s:term = term_start('ivish', #{term_rows: 10})
+  return [
+        \ ['s:TermText() =~ "^\\$"',
+        \  'call term_sendkeys(s:term, "echo from-ivish | tr f F\r")'],
+        \ ['s:TermText() =~ "\\nFrom-ivish"',
+        \  'call term_sendkeys(s:term, "exit\r")'],
+        \ ['term_getstatus(s:term) =~ "finished"', 'exe "bwipeout!" s:term']]
+endfunc
+
+" a size with a decimal point, and a font name that isn't the full one
+func s:Guifont() abort
+  set guifont=Menlo:h14.0
+  let s:columns = &columns
+  set guifont=Menlo:h7.0
+  return [['&columns > s:columns', 'set guifont=Menlo:h14.0'],
+        \ ['&columns == s:columns', '']]
+endfunc
+
+func s:WriteFile() abort
+  edit smoke.txt
+  call setline(1, ['blåbær', '日本'])
+  silent write
+  bwipeout
+  call assert_equal(['blåbær', '日本'], readfile('smoke.txt'))
+endfunc
+
+func s:Runtime() abort
+  help ios
+  call assert_equal('help', &buftype)
+  bwipeout
+  edit smoke.c
+  call assert_equal('c', &filetype)
+  call assert_equal('c', get(b:, 'current_syntax', ''))
+  bwipeout
+endfunc
+
+func s:Log(line) abort
+  call writefile([a:line], $HOME .. '/smoke.out', 'a')
+endfunc
+
+" start the next test
+func s:Next(_) abort
+  if empty(s:tests)
+    silent! only!
+    call s:Log('done')
+    return
+  endif
+  let s:name = remove(s:tests, 0)
+  let v:errors = []
+  let s:steps = []
+  try
+    let l:steps = call('s:' .. s:name, [])
+    let s:steps = type(l:steps) == v:t_list ? l:steps : []
+  catch
+    call add(v:errors, v:exception .. ' at ' .. v:throwpoint)
+  endtry
+  let s:since = reltime()
+  call s:Poll(0)
+endfunc
+
+" do the steps of the current test, then report it
+func s:Poll(_) abort
+  if !empty(s:steps) && empty(v:errors)
+    let [l:condition, l:command] = s:steps[0]
+    try
+      if eval(l:condition)
+        exe l:command
+        call remove(s:steps, 0)
+        let s:since = reltime()
+      elseif reltimefloat(reltime(s:since)) > 10
+        call add(v:errors, 'timeout: ' .. l:condition)
+      endif
+    catch
+      call add(v:errors, v:exception)
+    endtry
+    call timer_start(50, function('s:Poll'))
+    return
+  endif
+  call s:Log(empty(v:errors) ? 'ok ' .. s:name :
+        \ 'FAIL ' .. s:name .. ': ' .. join(v:errors, '; '))
+  call timer_start(10, function('s:Next'))
+endfunc
+
+func s:State(_) abort
+  if filereadable($HOME .. '/smoke.quit')
+    qall!
+  endif
+  let l:bufs = map(getbufinfo(#{buflisted: 1}), 'fnamemodify(v:val.name, ":t")')
+  call writefile([join([getpid(), expand('%:t'), join(l:bufs, ',')], '|')],
+        \ $HOME .. '/smoke.state')
+endfunc
+
+call timer_start(200, function('s:State'), #{repeat: -1})
+" iVim restores the last session after startup and shows its intro
+if filereadable($HOME .. '/smoke.run')
+  call delete($HOME .. '/smoke.run')
+  call s:Log('version ' .. v:versionlong)
+  call timer_start(2000, function('s:Next'))
+endif

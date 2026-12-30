@@ -13,12 +13,13 @@ LLM-maintained knowledge base for this fork; conventions are in
 
 - [new-mac](new-mac.md) — from a fresh clone to a running simulator build
 - [build](build.md) — fetch-frameworks.sh, simulator/device builds, project quirks
-- [testing](testing.md) — scripted vim tests, diagnosing hangs, simulator settings
+- [testing](testing.md) — smoke test, scripted vim tests, diagnosing hangs, simulator settings
 - [device](device.md) — devicectl install/launch, file-copy pitfalls
 - [release-testflight](release-testflight.md) — archive, upload, build numbers
 
 ## Internals
 
+- [seams](seams.md) — where our code meets the upstream projects: review and plan
 - [ios-system](ios-system.md) — one-process model, upstream differences
 - [ivish](ivish.md) — the shell, the patch, how iVim talks to it
 - [vim-upgrade](vim-upgrade.md) — vim 9.2 in `vim/`, iVim's patches to it, how to upgrade
