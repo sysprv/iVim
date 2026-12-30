@@ -11,8 +11,8 @@ syntax on
 " enable file type detection
 filetype plugin indent on
 
-" do not always show the right scroll bar
-set guioptions-=r
+" iVim has no scrollbars, don't keep columns free for them
+set guioptions-=r guioptions-=L
 " allow backspacing over everything
 set backspace=start,eol,indent
 

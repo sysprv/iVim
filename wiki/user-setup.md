@@ -48,6 +48,10 @@ updated: 2026-12-30
   work. Two bugs in the config itself, not iVim's: `UserNsUtcPy()` doesn't
   zero-pad the fraction (`{tm_frac:09d}` would), and `UserUniNames()` fails
   for control characters (`join()` on a string, E1529).
+- undotree is bundled. For this config: `packadd undotree` in `.vimrc`, inside
+  `if has('ivim')` and before `runtime 0.vim`, which adjusts the plugin's
+  autocommands. Tested with a copy of the config, including its wide layout
+  and `/usr/bin/diff -u`.
 - Files: Working Copy links repos into iVim's folder via the Files app
   (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`). An empty
   or dot-files-only Documents folder doesn't show up in Files.

@@ -12,8 +12,8 @@ Xcode refuses to build without them (there is no "lite" build any more). It
 downloads [python](python.md) and builds [ios_system](ios-system.md)
 (ios_system, files, shell, text, tar, awk) and [ivish](ivish.md) from pinned
 commits, ivish with `scripts/ivish-upstream-ios_system.patch`, all with debug
-symbols, into `Frameworks/`; it also copies ios_system's
-`commandDictionary.plist` to `Resources/` (both git-ignored). Sources and logs
+symbols, into `Frameworks/`; it also makes
+`Resources/commandDictionary.plist` from ios_system's (both git-ignored). Sources and logs
 are in `build/deps`. About 70 s; what is up to date isn't built again (stamp
 files: commit, patch, Xcode version). After changing the patch, re-run
 it, then rebuild iVim.

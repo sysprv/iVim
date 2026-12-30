@@ -45,6 +45,7 @@ ios-multistage-language	os_ios.txt	/*ios-multistage-language*
 ios-open-url	os_ios.txt	/*ios-open-url*
 ios-settings	os_ios.txt	/*ios-settings*
 ios-share	os_ios.txt	/*ios-share*
+ios-undotree	os_ios.txt	/*ios-undotree*
 ios_commands.txt	ios_commands.txt	/*ios_commands.txt*
 ios_external_cmds.txt	ios_external_cmds.txt	/*ios_external_cmds.txt*
 isetekbd-button-node	ios_commands.txt	/*isetekbd-button-node*

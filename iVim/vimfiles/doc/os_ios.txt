@@ -558,6 +558,14 @@ See |ios-external-cmds| for related details.
 ==============================================================================
 13. Miscellaneous			*ios-miscellaneous* *ios-misc*
 
+Bundled plugins ~
+							*ios-undotree*
+The undotree plugin (https://github.com/mbbill/undotree) shows the undo
+history as a tree. It is included, but not loaded by default. To use it: >
+	:packadd undotree
+	:UndotreeToggle
+<See |undotree.txt| after loading it.
+
 Touch support ~
 
 iVim adds support to basic touch gestures to make operations more intuitive 

@@ -84,9 +84,21 @@ else
     for f in $IOS_SYSTEM_FRAMEWORKS; do
         build "$WORK/ios_system/ios_system.xcodeproj" "$f" "$WORK/ios_system-dd"
     done
-    cp "$WORK/ios_system/Resources/commandDictionary.plist" "$ROOT/Resources/"
     echo "$IOS_SYSTEM_STAMP" > "$WORK/ios_system.stamp"
 fi
+# the list of commands; ios_system only finds "/usr/bin/diff" (which
+# executable() says exists) when it is listed like that
+/usr/bin/python3 - "$WORK/ios_system/Resources/commandDictionary.plist" \
+    "$ROOT/Resources/commandDictionary.plist" <<'EOF'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    commands = plistlib.load(f)
+for name, entry in list(commands.items()):
+    for folder in ("/bin/", "/usr/bin/"):
+        commands[folder + name] = entry
+with open(sys.argv[2], "wb") as f:
+    plistlib.dump(commands, f)
+EOF
 
 echo "== python $PYTHON_VERSION"
 PYTHON_STAMP="$PYTHON_SHA256 trim-1"    # raise after changing what is removed
