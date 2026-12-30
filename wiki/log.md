@@ -165,3 +165,9 @@ are built quietly. build, seams, vim-upgrade, known-issues updated.
 
 Vim polls channels itself; smaller patch. fixes, known-issues, vim-upgrade,
 testing, seams updated.
+
+## [2026-12-30] update | undotree and startup prompts
+
+undotree bundled; testing it led to fixes for commands with a full path,
+prompts behind the keyboard, dialogs and swap files. fixes, sources,
+user-setup, build, seams updated.

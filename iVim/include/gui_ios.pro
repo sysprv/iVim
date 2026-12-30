@@ -68,7 +68,6 @@ int im_get_status(void);
 int gui_mch_adjust_charheight(void);
 void gui_mch_beep(void);
 char_u * gui_mch_browse(int saving, char_u *title, char_u *dflt, char_u *ext, char_u *initdir, char_u *filter);
-int gui_mch_dialog(int type, char_u *title, char_u *message, char_u *buttons, int dfltbutton, char_u *textfield, int ex_cmd);
 void gui_mch_flash(int msec);
 guicolor_T gui_mch_get_color(char_u *name);
 guicolor_T gui_mch_get_rgb(guicolor_T pixel);
@@ -102,6 +101,8 @@ BOOL should_auto_restore(void);
 void enumerate_bufs_with_corrected(void (^task)(buf_T *, char_u *, BOOL));
 #endif
 void ivim_append_shell_cmds_matching(char_u *pat, garray_T *matches);
+
+void ivim_resize_shell(int pixel_width, int pixel_height);
 
 // input method
 int im_get_status(void);

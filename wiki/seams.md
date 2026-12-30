@@ -63,7 +63,8 @@ commit locally. No pushing; ask before anything goes to the phone.
   directly, 2026-12-30). Not on TestFlight yet: everything after build 6.
 - Also done: step 10.
 - Also done: the `:sleep` bug.
-- Next: undotree; ivish's licence.
+- Also done: undotree, and the bugs found with it ([fixes](fixes.md)).
+- Next: ivish's licence; TestFlight build 7 when the user wants it.
 
 ## Plan
 
@@ -80,8 +81,7 @@ commit locally. No pushing; ask before anything goes to the phone.
 6. **ivish and `ios_term.m`**: keep our own copy of ivish; fix the lock and
    the wait loop. Check the missing ivish licence first, since the repo is
    public.
-7. **Stretch goal: the undotree plugin** (mbbill/undotree). It runs `diff`
-   through the shell, so it also exercises the ios_system seam.
+7. **The undotree plugin**: bundled, `:packadd undotree`.
 8. **Later, if upgrades start to hurt**: vim as its own library target, so
    its compiler flags don't cover iVim's code; replace the process functions
    in `os_unix.c` with our own versions in one file. The rehearsal had no
@@ -90,3 +90,10 @@ commit locally. No pushing; ask before anything goes to the phone.
    call, instead of waiting for a release.
 10. **A build without warnings** in our own code (the user's wish; upstream's
    don't matter), warnings as errors: done ([build](build.md)).
+11. **Parked: Ctrl-C while vim is busy** ([known-issues](known-issues.md)).
+   Plan: run the event loop briefly in `gui_mch_update()`, a few times a
+   second at most; set `got_int` when Ctrl-C comes in, as `gui_w32.c` does;
+   and queue everything else that calls into vim (about 20 of 50 calls in the
+   Swift code: `do_cmdline_cmd()`, resizing, the background save) until vim
+   waits for input. The queue is the risky part. No vim patch needed. Test
+   with an endless loop, rotation and app switches under `--asan`.

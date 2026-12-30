@@ -11,7 +11,8 @@
 let s:tests = ['Startup', 'Features', 'System', 'SystemList', 'ShellError',
       \ 'ReadShellCommand', 'Pipe', 'Job', 'JobSleep', 'JobStop', 'Ctags', 'Terminal',
       \ 'TerminalWipe', 'TerminalWipeBusy', 'Guifont',
-      \ 'WriteFile', 'Runtime', 'Python']
+      \ 'WriteFile', 'Runtime', 'Python', 'Vsplit', 'Undotree',
+      \ 'Dialog', 'SwapFile']
 
 " errors shown while starting (E484: ..., Error detected ...)
 func s:Startup() abort
@@ -31,6 +32,7 @@ endfunc
 func s:System() abort
   call assert_equal("hi\n", system('echo hi'))
   call assert_equal(0, v:shell_error)
+  call assert_equal("hi\n", system('/bin/echo hi'))
 endfunc
 
 func s:SystemList() abort
@@ -195,6 +197,68 @@ func s:Python() abort
   bwipeout!
 endfunc
 
+" no columns lost to scrollbars, which iVim doesn't have
+func s:Vsplit() abort
+  let l:columns = &columns
+  vnew
+  call assert_equal(l:columns, &columns)
+  bwipeout
+endfunc
+
+" the bundled plugin; its diff panel runs an external diff
+func s:Undotree() abort
+  packadd undotree
+  let g:undotree_DiffCommand = '/usr/bin/diff -u'
+  enew
+  call setline(1, 'first')
+  let &undolevels = &undolevels
+  call append(1, 'second')
+  silent undo
+  call append(1, 'other branch')
+  UndotreeToggle
+  let l:panels = map(getbufinfo(#{bufloaded: 1}),
+        \ 'v:val.name =~ "undotree_\\|diffpanel_" ? getbufline(v:val.bufnr, 1, "$") : []')
+  let l:text = join(flattennew(l:panels), "\n")
+  call assert_match('>3<', l:text)
+  call assert_match('\n+other branch', l:text)
+  UndotreeToggle
+  bwipeout!
+endfunc
+
+" a question is asked, and not answered by itself
+func s:Dialog() abort
+  call feedkeys('n', 'L')
+  call assert_equal(2, confirm('Really?', "&Yes\n&No\n&Cancel"))
+endfunc
+
+" vim removes a swap file without changes when the vim that left it has ended
+" (process 1 isn't iVim), and asks when there are changes
+func s:SwapFile() abort
+  let s:asked = 0
+  augroup smoke
+    autocmd SwapExists * let s:asked += 1 | let v:swapchoice = 'e'
+  augroup END
+  call writefile(['saved'], 'smoke.swap')
+  for l:changed in [0, 1]
+    silent edit smoke.swap
+    if l:changed
+      call setline(1, 'unsaved')
+      silent preserve
+    endif
+    let l:name = swapname('%')
+    let l:swap = readblob(l:name)
+    bwipeout!
+    " b0_pid in struct block0, memline.c
+    let l:swap[24:27] = 0z01000000
+    call writefile(l:swap, l:name)
+    silent edit smoke.swap
+    call assert_equal(l:changed, s:asked, 'changed: ' .. l:changed)
+    bwipeout!
+    call delete(l:name)
+  endfor
+  autocmd! smoke
+endfunc
+
 func s:Log(line) abort
   call writefile([a:line], $HOME .. '/smoke.out', 'a')
 endfunc
@@ -253,6 +317,9 @@ func s:State(_) abort
   call writefile([join([getpid(), expand('%:t'), join(l:bufs, ',')], '|')],
         \ $HOME .. '/smoke.state')
 endfunc
+
+" some tests cause errors; the simulator beeps on the Mac's speakers
+set belloff=all
 
 call timer_start(200, function('s:State'), #{repeat: -1})
 " iVim restores the last session after startup and shows its intro

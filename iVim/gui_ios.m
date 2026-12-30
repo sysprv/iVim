@@ -1238,6 +1238,42 @@ gui_mch_wait_for_chars(int wtime)
 }
 
 
+/*
+ * The size of the view changed, e.g. because the keyboard appeared.
+ *
+ * Vim postpones a new size while it shows the hit-enter prompt, which would
+ * stay behind the keyboard. Resize as when a command is running (that only
+ * keeps the lower lines of the screen) and show the prompt again.
+ */
+    void
+ivim_resize_shell(int pixel_width, int pixel_height)
+{
+    BOOL hit_return = (State == MODE_HITRETURN);
+    BOOL prompt = (hit_return || State == MODE_ASKMORE || State == MODE_CONFIRM);
+    long old_rows = Rows;
+    long old_columns = Columns;
+    
+    if (hit_return) {
+        State = MODE_EXTERNCMD;
+    }
+    gui_resize_shell(pixel_width, pixel_height);
+    if (hit_return) {
+        State = MODE_HITRETURN;
+    }
+    if (prompt && (Rows != old_rows || Columns != old_columns)) {
+        if (hit_return) {
+            msg_row = (int)Rows - 1;
+            repeat_message();
+        }
+        // vim doesn't draw the screen at prompts
+        gui_mch_clear_all();
+        gui_redraw_block(0, 0, (int)Rows - 1, (int)Columns - 1, GUI_MON_NOCLEAR);
+        gui_update_cursor(TRUE, FALSE);
+        gui_mch_flush();
+    }
+}
+
+
 // -- Drawing ---------------------------------------------------------------
 
 
@@ -2040,34 +2076,6 @@ gui_mch_browse(
 }
 #endif /* FEAT_BROWSE */
 
-
-
-    int
-gui_mch_dialog(
-    int		type,
-    char_u	*title,
-    char_u	*message,
-    char_u	*buttons,
-    int		dfltbutton,
-    char_u	*textfield,
-    int         ex_cmd)     // UNUSED
-{
-//    printf("%s\n",__func__);
-    
-//    NSString *bt = [NSString stringWithFormat:@"%s", buttons];
-//
-//    if([bt isEqualToString:@"Activity"]) {
-//        NSString *path = [NSString stringWithFormat:@"%s", message];
-//        NSURL *url = [NSURL fileURLWithPath:path];
-//        
-//        [shellViewController() showShareSheetForURL:url mode:@"Activity"];
-//    }
-//    NSLog(@"Confirm title %s", title);
-//    NSLog(@"Confirm message %s", message);
-//    NSLog(@"Confirm buttons %s", buttons);
-//    NSLog(@"Confirm textfield %s", textfield);
-    return 4;
-}
 
 
     void

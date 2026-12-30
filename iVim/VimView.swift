@@ -115,7 +115,7 @@ extension VimView {
     @objc func resizeShell() {
         let f = self.frame
 //        print("resize shell", f)
-        gui_resize_shell(CInt(f.width), CInt(f.height))
+        ivim_resize_shell(CInt(f.width), CInt(f.height))
     }
     
     override func draw(_ rect: CGRect) {

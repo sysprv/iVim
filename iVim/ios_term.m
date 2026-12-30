@@ -535,6 +535,15 @@ static void end_command(pid_t pid)
 
 int ios_term_kill(pid_t pid, int sig)
 {
+    if (sig == 0) {
+        // is it running? asked about the pid in a swap file: that is iVim's
+        // own, or one that has ended
+        if (pid == getpid() || has_process(pid)) {
+            return 0;
+        }
+        errno = ESRCH;
+        return -1;
+    }
     if (sig != SIGKILL && sig != SIGTERM && sig != SIGHUP && sig != SIGQUIT) {
         return ios_killpid(pid, sig);
     }

@@ -203,7 +203,39 @@ while porting, all checked on the simulator:
 - Fix: the settings in [ios-system](ios-system.md), and `run_ctags()` in
   `ctags58/ctags_ios.m`, shared by both ways and one at a time.
 
+## Commands with a full path
+
+- Symptom: `system('/usr/bin/diff …')` gave 127 although
+  `executable('/usr/bin/diff')` is 1; undotree's diff panel stayed empty.
+- Cause: ios_system looks commands up by exactly what was typed;
+  `ios_executable()` ignores the folder.
+- Fix: `fetch-frameworks.sh` adds `/bin/` and `/usr/bin/` names for every
+  command to `commandDictionary.plist`.
+
+## Black screen after an error at startup
+
+- Symptom: with an error in a `VimEnter` autocommand (such as sourcing a
+  missing `Session.vim`) iVim started with an empty screen; Enter helped.
+- Cause: the hit-enter prompt was drawn at the bottom of the full screen,
+  then the keyboard covered it. Vim postpones resizing at that prompt.
+- Fix: `ivim_resize_shell()` in `gui_ios.m` resizes at once and shows the
+  prompt again. It also redraws the more and confirm prompts, which vim
+  leaves to the GUI.
+
+## Questions answered by themselves
+
+- Symptom: `confirm()` and vim's own questions returned "button 4" without
+  asking, unless `guioptions` had `c` (the user's has).
+- Cause: `gui_mch_dialog()` was a stub returning 4.
+- Fix: no `FEAT_GUI_DIALOG` on iOS, so vim asks in the command line.
+- Related: every swap file's process counted as "still running", since
+  `kill(pid, 0)` always succeeded. So vim never removed unchanged leftover
+  swap files by itself. `ios_term_kill()` now answers that.
+
 ## Smaller
+
+- Two columns were lost with side-by-side windows: `guioptions` `L` keeps
+  room for a scrollbar, which iVim doesn't have. Off in `iVim/vimrc`.
 
 - Personal bundle ids, team, URL scheme, display name; entitlements for App
   Group/iCloud removed ([overview](overview.md)).
