@@ -3,8 +3,13 @@ updated: 2026-12-30
 ---
 # Known issues
 
-- **Output of running commands isn't read during `:sleep`** in a script, only
-  after it. Use timers.
+- **Ctrl-C can't interrupt vim while it is busy** (a long loop, search or
+  `:sleep`): `gui_mch_update()` in `gui_ios.m` is empty, so key presses are
+  only seen afterwards (by reading, not tested). Running the event loop there
+  isn't safe as is: touches, resizes and the background save call into vim
+  directly and would do so in the middle of something else.
+- **`cat` in a job shows its output only when it ends**: ios_system's version
+  buffers it. `tail -f` doesn't.
 - **Programs that need a tty / raw mode** (`less`, full-screen or
   REPL-style programs) don't work properly; **Ctrl-C** is imprecise. Both
   come from the ios_system APIs patched out of [ivish](ivish.md).

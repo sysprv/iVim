@@ -3,7 +3,7 @@ updated: 2026-12-30
 ---
 # Vim version and upgrading it
 
-`vim/` holds vim **9.2.1629** plus iVim's patches in 20 files under `src/`;
+`vim/` holds vim **9.2.1629** plus iVim's patches in 19 files under `src/`;
 everything else in it is unmodified upstream (upstream's dotfiles are left
 out). Upstream iVim shipped 8.1.2110.
 
@@ -37,8 +37,7 @@ grep for it. Keep it that way: one name, and keep hunks minimal.
 | File | What |
 |---|---|
 | `os_unix.c` | the ios_system process model: fork runs both branches, `ios_term_*` hooks, no pty, `waitpid` → `ios_term_waitpid`, `mch_exit` → `ios_term_exit_process`, no shell wildcard expansion; see [ios-system](ios-system.md) |
-| `channel.c`, `job.c` | register channels with the GUI; terminal input via `ios_term_handle_channel_input`; `ivim_read_channel`, `ivim_cleanup_existing_jobs` (split across both files since 9.x moved jobs to `job.c`) |
-| `getchar.c` | calls `ivim_cleanup_existing_jobs()` |
+| `channel.c`, `getchar.c` | register channels with the GUI (`ivim_read_channel`) and poll them like Win32; terminal input via `ios_term_handle_channel_input` |
 | `ex_cmds.h`, `ex_cmdidxs.h`, `cmdexpand.c` | the `:i…` commands (`:ifont`, `:ishare`, …) |
 | `evalfunc.c` | `has('ios')`, `has('ivim')`, `has('gui_ios')`; `mac`/`osx` off |
 | `feature.h`, `vim.h`, `gui.h`, `os_mac.h` | GUI enablement, CTFont as `GuiFont` (forward-declared, no CoreText include), no curses/select, no socketserver, IME hooks, `STRCPY` → `istrcpy` |

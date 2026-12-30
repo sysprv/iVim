@@ -30,8 +30,7 @@ frameworks.
 - `scripts/smoke-test.sh` checks the app around it: opening files (while
   running and at launch), background, session restore, quitting, crashes.
 
-Not covered: the keyboard, taps, the phone. In scripts, wait with timers and
-not with `:sleep` ([known-issues](known-issues.md)). In logs, the garbled
+Not covered: the keyboard, taps, the phone. In logs, the garbled
 "session:" names are normal: ios_system prints iVim's context pointer.
 
 ## Scripted tests inside vim

@@ -6317,31 +6317,6 @@ ivim_read_channel(channel_T *channel, ch_part_T part, char *func)
     if (ch_fd != INVALID_FD && channel_wait(channel, ch_fd, 0) == CW_READY)
 	channel_read(channel, part, func);
 }
-
-/*
- * Read what is left of the output of a finished job, or close the parts that
- * have an error.  Called for each job by ivim_cleanup_existing_jobs().
- */
-    void
-ivim_cleanup_job_channel(channel_T *channel)
-{
-    ch_part_T	part;
-    int		fd;
-    channel_wait_result cw_result;
-
-    for (part = PART_SOCK; part < PART_IN; part++)
-    {
-	fd = channel->ch_part[part].ch_fd;
-	if (fd == INVALID_FD)
-	    continue;
-	cw_result = channel_wait(channel, fd, 0);
-	if (cw_result == CW_READY)
-	    channel_read(channel, part, "ivim_cleanup_existing_jobs");
-	else if (cw_result == CW_ERROR)
-	    ch_close_part_on_error(channel, part, TRUE,
-						 "ivim_cleanup_existing_jobs");
-    }
-}
 #endif
 
 #endif // FEAT_JOB_CHANNEL

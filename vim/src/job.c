@@ -2039,20 +2039,4 @@ job_to_string_buf(typval_T *varp, char_u *buf)
     return buf;
 }
 
-#if defined(FEAT_GUI_IOS)
-/*
- * Read the remaining output of finished jobs.  There are no child processes
- * on iOS, so this is not triggered by SIGCHLD.
- */
-    void
-ivim_cleanup_existing_jobs(void)
-{
-    job_T *job;
-
-    FOR_ALL_JOBS(job)
-	if (job->jv_channel != NULL && job->jv_status == JOB_FINISHED)
-	    ivim_cleanup_job_channel(job->jv_channel);
-}
-#endif
-
 #endif // FEAT_JOB_CHANNEL

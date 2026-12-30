@@ -2644,13 +2644,9 @@ parse_queued_messages(void)
     for (i = 0; i < MAX_REPEAT_PARSE; ++i)
     {
 	// For Win32 mch_breakcheck() does not check for input, do it here.
-# if (defined(MSWIN) || defined(__HAIKU__)) && defined(FEAT_JOB_CHANNEL)
+# if (defined(MSWIN) || defined(__HAIKU__) || defined(FEAT_GUI_IOS)) \
+	&& defined(FEAT_JOB_CHANNEL)
 	channel_handle_events(FALSE);
-# endif
-
-# if defined(FEAT_JOB_CHANNEL) && defined(FEAT_GUI_IOS)
-	if (gui.in_use)
-	    ivim_cleanup_existing_jobs();
 # endif
 
 # ifdef FEAT_NETBEANS_INTG

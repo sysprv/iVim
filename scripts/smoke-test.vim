@@ -1,8 +1,7 @@
 " Runs inside iVim, sourced from .vimrc by scripts/smoke-test.sh.
 " Test functions are called in the order below; they use vim's assert_*().  To
 " wait for something, a test returns a list of steps [condition, command]: the
-" command runs when the condition is true.  (Not with :sleep: iVim doesn't read
-" the output of running commands meanwhile.)
+" command runs when the condition is true.
 " Results go to ~/smoke.out: "ok <name>" or "FAIL <name>: <why>", then "done".
 "
 " ~/smoke.state is rewritten all the time with "<pid>|<file>|<buffers>", so
@@ -10,7 +9,7 @@
 " vim starts a terminal and quits.
 
 let s:tests = ['Startup', 'Features', 'System', 'SystemList', 'ShellError',
-      \ 'ReadShellCommand', 'Pipe', 'Job', 'JobStop', 'Ctags', 'Terminal',
+      \ 'ReadShellCommand', 'Pipe', 'Job', 'JobSleep', 'JobStop', 'Ctags', 'Terminal',
       \ 'TerminalWipe', 'TerminalWipeBusy', 'Guifont',
       \ 'WriteFile', 'Runtime', 'Python']
 
@@ -68,6 +67,25 @@ func s:Job() abort
         \ exit_cb: {_, s -> execute('let g:smoke_exit = ' .. s)}})
   return [['g:smoke_exit != -1 && !empty(g:smoke_out)',
         \ 'call assert_equal([["from job"], 0], [g:smoke_out, g:smoke_exit])']]
+endfunc
+
+" output of a running command is read during :sleep, and a terminal is updated
+func s:JobSleep() abort
+  let g:smoke_out = []
+  call writefile(['while running'], 'smoke.running')
+  let l:job = job_start('tail -f smoke.running',
+        \ #{out_cb: {_, l -> add(g:smoke_out, l)}})
+  let s:term = term_start('ivish', #{term_rows: 5})
+  for l:i in range(60)
+    sleep 50m
+    if !empty(g:smoke_out) && s:TermText() =~ '^\$'
+      break
+    endif
+  endfor
+  call assert_equal(['while running'], g:smoke_out)
+  call assert_match('^\$', s:TermText())
+  call job_stop(l:job)
+  exe 'bwipeout!' s:term
 endfunc
 
 " "tail -f" waits in a system call that is hard to interrupt; the last one is

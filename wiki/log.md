@@ -160,3 +160,8 @@ as a directly installed release build.
 
 Our own code builds without warnings and they are now errors; upstream files
 are built quietly. build, seams, vim-upgrade, known-issues updated.
+
+## [2026-12-30] update | Output during :sleep
+
+Vim polls channels itself; smaller patch. fixes, known-issues, vim-upgrade,
+testing, seams updated.

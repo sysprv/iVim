@@ -17,7 +17,7 @@ set -eu
 UPSTREAM=https://github.com/vim/vim.git
 # the only files in vim/ that may differ from upstream (see wiki/vim-upgrade.md)
 PATCHED="blowfish.c channel.c cmdexpand.c evalfunc.c ex_cmdidxs.h ex_cmds.h
-feature.h getchar.c gui.c gui.h highlight.c job.c main.c os_mac.h os_unix.c
+feature.h getchar.c gui.c gui.h highlight.c main.c os_mac.h os_unix.c
 proto.h term.c termlib.c version.c vim.h"
 
 cd "$(dirname "$0")/.."

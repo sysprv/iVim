@@ -62,7 +62,8 @@ commit locally. No pushing; ask before anything goes to the phone.
 - The user confirmed all of it on the phone (release build, installed
   directly, 2026-12-30). Not on TestFlight yet: everything after build 6.
 - Also done: step 10.
-- Next: the `:sleep` bug; ivish's licence; undotree.
+- Also done: the `:sleep` bug.
+- Next: undotree; ivish's licence.
 
 ## Plan
 
@@ -71,7 +72,7 @@ commit locally. No pushing; ask before anything goes to the phone.
 2. **Cut dead code**: done (Lua, python 3.7, 3,300 unused project entries,
    commands in the completion list that iVim doesn't have).
 3. **Only upstream files in `vim/`**: done; it differs from upstream only in
-   the 20 patched files in `src/` ([vim-upgrade](vim-upgrade.md)).
+   the 19 patched files in `src/` ([vim-upgrade](vim-upgrade.md)).
 4. **`scripts/update-vim.sh`**: done ([vim-upgrade](vim-upgrade.md)). A script
    rather than a vendor branch, because squashing would lose the merge
    history.

@@ -184,6 +184,15 @@ while porting, all checked on the simulator:
   `ivim_post_done` as an `int`. By reading: the session lock in `ios_term.m`
   locked nothing, and session names were pointers to temporary strings.
 
+## No output from commands during `:sleep`
+
+- Symptom: a script that waits for a job or terminal with `:sleep` saw no
+  output until it returned.
+- Cause: output was only read from the event loop, which doesn't run then.
+- Fix: vim's own polling, `channel_handle_events()`, as for the Win32 GUI
+  (one condition in `getchar.c`). It replaced iVim's reading of what finished
+  jobs left, so `job.c` is unmodified upstream again.
+
 ## `ctags` as a shell command
 
 - Symptom: "command not found"; `:ictags` worked.

@@ -112,8 +112,6 @@ void im_set_position(int row, int col);
 int gui_ivim_has_channel(channel_T *channel, ch_part_T part);
 void gui_ivim_add_channel(channel_T *channel, ch_part_T part);
 void gui_ivim_remove_channel(channel_T *channel, ch_part_T part);
-void ivim_cleanup_existing_jobs(void);
-void ivim_cleanup_job_channel(channel_T *channel);
 void ivim_read_channel(channel_T *channel, ch_part_T part, char *func);
 
 void scenes_keeper_stash(void);
