@@ -26,9 +26,6 @@ Then look for what a clean merge hides. In the scratch repository,
 - new features in `feature.h` that need opting out (as `+socketserver` did);
 - lists of `FEAT_GUI_*` platforms that iOS should be in.
 
-"call to undeclared function" warnings in `build/smoke/build.log` matter: the
-project doesn't treat them as errors ([build](build.md)).
-
 History: 9.2.1135 (2026-09-28), 9.2.1629 (2026-12-30: no conflicts, nothing
 to guard; image support stays off without pixman).
 

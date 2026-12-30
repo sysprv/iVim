@@ -8,13 +8,13 @@
 
 import UIKit
 import Social
-import MobileCoreServices
+import UniformTypeIdentifiers
 
 extension NSItemProvider {
-    func getItem<T>(for typeUTI: CFString,
+    func getItem<T>(for type: UTType,
                     options: [AnyHashable: Any]? = nil,
                     task: @escaping (T?) -> Void) {
-        let uti = typeUTI as String
+        let uti = type.identifier
         guard self.hasItemConformingToTypeIdentifier(uti) else {
             return task(nil)
         }
@@ -27,12 +27,12 @@ extension NSItemProvider {
         }
     }
     
-    func getItemSynchronously<T>(for typeUTI: CFString,
+    func getItemSynchronously<T>(for type: UTType,
                                  options: [AnyHashable: Any]? = nil,
                                  semaphore: DispatchSemaphore? = nil,
                                  task: @escaping (T) -> Void) {
         let sema = semaphore ?? DispatchSemaphore(value: 0)
-        self.getItem(for: typeUTI, options: options) { (rst: T?) in
+        self.getItem(for: type, options: options) { (rst: T?) in
             if let r = rst {
                 task(r)
             }
@@ -92,10 +92,10 @@ extension ShareViewController {
         for item in items {
             if let providers = item.attachments {
                 for p in providers {
-                    p.getItemSynchronously(for: kUTTypeFileURL, semaphore: sema) {
+                    p.getItemSynchronously(for: .fileURL, semaphore: sema) {
                         self.urls.append($0)
                     }
-                    p.getItemSynchronously(for: kUTTypeText, semaphore: sema) {
+                    p.getItemSynchronously(for: .text, semaphore: sema) {
                         self.text.append($0 as String)
                     }
                 }

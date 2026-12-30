@@ -69,32 +69,6 @@ extern char * ctags_overlap_strcpy(char * dst, char * src) {
     return dst;
 }
 
-static char * tmpfile_with_name(const char * name) {
-    char * template = (char *)[[NSString stringWithFormat:@"%@%s.XXXXXX",
-                                NSTemporaryDirectory(), name] UTF8String];
-    return mktemp(template);
-}
-
-static const char * assign_ctags_stream(FILE ** stream, const char * tmp_name) {
-    char * tmpf = tmpfile_with_name(tmp_name);
-    *stream = fopen(tmpf, "a+");
-    
-    return tmpf;
-}
-
-static NSString * get_contents_of_file(const char * path, FILE ** fp) {
-    NSString * file = [NSString stringWithUTF8String:path];
-    fflush(*fp);
-    NSString * contents = [[NSString alloc]
-                           initWithContentsOfFile:file
-                           encoding:NSUTF8StringEncoding error:NULL];
-    fclose(*fp);
-    *fp = NULL;
-    [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
-    
-    return contents;
-}
-
 /*
  * ctags keeps its state in globals, so only one runs at a time. It ends with
  * exit(), which comes back here; it can't be cancelled halfway.
@@ -129,15 +103,23 @@ extern int ctags_command_main(int argc, char ** argv) {
     return run_ctags(argc, argv, thread_stdout, thread_stderr);
 }
 
-// :ictags
+// :ictags; returns what it wrote to stdout and stderr
 extern NSArray * call_ctags(int argc, char ** argv) {
-    FILE * out;
-    FILE * err;
-    const char * out_fn = assign_ctags_stream(&out, "ctags_stdout");
-    const char * err_fn = assign_ctags_stream(&err, "ctags_stderr");
+    char * buf[2] = { NULL, NULL };
+    size_t len[2] = { 0, 0 };
+    FILE * out = open_memstream(&buf[0], &len[0]);
+    FILE * err = open_memstream(&buf[1], &len[1]);
     run_ctags(argc, argv, out, err);
-    NSString * stdout_contents = get_contents_of_file(out_fn, &out);
-    NSString * stderr_contents = get_contents_of_file(err_fn, &err);
+    fclose(out);
+    fclose(err);
+    NSMutableArray * result = [NSMutableArray array];
+    for (int i = 0; i < 2; i++) {
+        NSString * text = [[NSString alloc] initWithBytes:buf[i]
+                                                   length:len[i]
+                                                 encoding:NSUTF8StringEncoding];
+        [result addObject:text ?: @""];
+        free(buf[i]);
+    }
     
-    return @[stdout_contents, stderr_contents];
+    return result;
 }

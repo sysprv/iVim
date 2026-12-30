@@ -7,23 +7,22 @@
 //
 
 import UIKit
+import UniformTypeIdentifiers
+
+private final class VimDocumentPicker: UIDocumentPickerViewController {
+    /// what to do with the picked documents
+    var urlMode = VimURLMode.open
+}
 
 extension VimViewController: UIDocumentPickerDelegate {
-    private func showPicker(with types: [String],
-                            in mode: UIDocumentPickerMode) {
-        let picker = UIDocumentPickerViewController(documentTypes: types,
-                                                    in: mode)
-        if #available(iOS 11, *) {
-            picker.allowsMultipleSelection = true
-        }
+    private func showPicker(for types: [UTType], mode: VimURLMode) {
+        let picker = VimDocumentPicker(forOpeningContentTypes: types,
+                                       asCopy: mode == .copy)
+        picker.urlMode = mode
+        picker.allowsMultipleSelection = true
         picker.delegate = self
         self.switchExtendedBarTemporarily(hide: true)
         self.present(picker, animated: true, completion: nil)
-    }
-    
-    private func showDocPicker(in mode: UIDocumentPickerMode) {
-        let types = ["public.item", "public.folder", "public.directory"]
-        self.showPicker(with: types, in: mode)
     }
     
     private func switchExtendedBarTemporarily(hide: Bool) {
@@ -35,40 +34,22 @@ extension VimViewController: UIDocumentPickerDelegate {
     }
     
     @objc func pickDocument() {
-        self.showDocPicker(in: .open)
+        self.showPicker(for: [.item, .folder, .directory], mode: .open)
     }
     
     @objc func importDocument() {
-        self.showDocPicker(in: .import)
+        self.showPicker(for: [.item, .folder, .directory], mode: .copy)
     }
     
     @objc func openDir() {
-        self.showPicker(with: ["public.folder"], in: .open)
+        self.showPicker(for: [.folder], mode: .open)
     }
     
-    private func handle(url: URL, in mode: UIDocumentPickerMode) {
-        var urlMode: VimURLMode?
-        switch mode {
-        case .open:
-            urlMode = .open
-        case .import:
-            urlMode = .copy
-        default: break
-        }
-        _ = VimURLHandler(url: url, nonLocalMode: urlMode)?.open()
-    }
-    
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
-        self.switchExtendedBarTemporarily(hide: false)
-        self.handle(url: url, in: controller.documentPickerMode)
-    }
-    
-    //only available since iOS 11
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         self.switchExtendedBarTemporarily(hide: false)
-        let mode = controller.documentPickerMode
+        let mode = (controller as? VimDocumentPicker)?.urlMode
         for url in urls {
-            self.handle(url: url, in: mode)
+            _ = VimURLHandler(url: url, nonLocalMode: mode)?.open()
         }
     }
     

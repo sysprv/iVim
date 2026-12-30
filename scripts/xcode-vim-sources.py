@@ -19,6 +19,9 @@ SRC = os.path.join(ROOT, "vim/src")
 SKIP = {"auto/pathdef.c", "cairo.c", "hardcopy_pango.c", "if_xcmdsrv.c"}
 # not in BASIC_SRC, but needed (optional features, no curses library)
 EXTRA = ["channel.c", "gui.c", "if_python3.c", "job.c", "termlib.c"]
+# no warnings about upstream's code; what clang makes errors by itself
+# (undeclared functions, wrong pointer types) stays an error
+ALL_FLAGS = "-w"
 FLAGS = {
     # struct entry clashes with Darwin's search.h under clang modules
     "xdiff/xpatience.c": "-fno-modules",
@@ -77,8 +80,8 @@ def main():
     for name in names:
         ref, build = object_id("ref", name), object_id("build", name)
         base = os.path.basename(name)
-        flags = (' settings = {COMPILER_FLAGS = "%s"; };' % FLAGS[name]
-                 if name in FLAGS else "")
+        flags = (' settings = {COMPILER_FLAGS = "%s"; };'
+                 % " ".join([ALL_FLAGS, FLAGS.get(name, "")]).strip())
         refs.append("\t\t%s /* %s */ = {isa = PBXFileReference; "
                     "lastKnownFileType = sourcecode.c.c; name = %s; "
                     "path = vim/src/%s; sourceTree = SOURCE_ROOT; };\n"

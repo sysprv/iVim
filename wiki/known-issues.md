@@ -28,5 +28,3 @@ updated: 2026-12-30
   (then `ls` colours again): ios_system keeps one "next environment" slot
   and `ios_system()` blocks for the whole command, so iVim can't lock
   across store and copy. Seen in about 1 of 5 runs of a back-to-back test.
-- **`WARNING_CFLAGS`** also softens implicit-declaration errors in iVim's
-  own code ([build](build.md)).

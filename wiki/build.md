@@ -42,10 +42,14 @@ Distribution: [release-testflight](release-testflight.md).
 
 ## Project notes
 
-- Expect many warnings from vim and ctags C code. Clang errors that old C
-  triggers (implicit int, incompatible function pointers, implicit function
-  declarations, int conversion) are downgraded via `WARNING_CFLAGS` on the
-  iVim target — this also softens them for iVim's own code.
+- Warnings: our own code builds without any, and they are errors (Swift:
+  project settings; `gui_ios.m`, `ios_term.m`, `scenes_keeper.m`,
+  `ctags_ios.m`: `-Werror` as a per-file flag, needed for new files too).
+  Deprecations stay warnings, so that a new Xcode doesn't break the build:
+  fix them when they appear. Upstream files (vim, ctags) are built with `-w`;
+  undeclared functions and wrong pointer types are still errors there, which
+  protects our patches. "Metadata extraction skipped" is from an Xcode tool,
+  harmless.
 - `ENABLE_CODE_COVERAGE = NO` on the iVim target: Xcode 26 enables coverage
   for Debug, and the app then writes `default.profraw` into its Documents
   folder (visible in Files).

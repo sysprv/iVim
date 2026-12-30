@@ -155,3 +155,8 @@ ios-system, build, fixes, known-issues, python, testing, seams updated.
 
 The user confirmed vim 9.2.1629, python and the new ios_system on the phone,
 as a directly installed release build.
+
+## [2026-12-30] update | No warnings in our code
+
+Our own code builds without warnings and they are now errors; upstream files
+are built quietly. build, seams, vim-upgrade, known-issues updated.

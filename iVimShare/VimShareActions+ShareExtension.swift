@@ -10,7 +10,7 @@ import Foundation
 import Social
 
 
-protocol ActionDataProvider: class {
+protocol ActionDataProvider: AnyObject {
     var currentAction: ShareAction? { get set }
     func title(for action: ShareAction) -> String?
     func handler(for action: ShareAction) -> SLComposeSheetConfigurationItemTapHandler?

@@ -9,7 +9,7 @@
 import Foundation
 
 
-protocol FilesystemItemWatcherDelegate: class {
+protocol FilesystemItemWatcherDelegate: AnyObject {
     func itemDidChange()
     func itemDidRename(to newURL: URL)
     func subitemDidChange(at url: URL)

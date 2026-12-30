@@ -127,8 +127,6 @@ void input_special_name(const char * name) {
 //}
 
 
-#define RGB(r,g,b)	((r) << 16) + ((g) << 8) + (b)
-#define ARRAY_LENGTH(a) (sizeof(a) / sizeof(a[0]))
 #define TONSSTRING(chars) [[NSString alloc] initWithUTF8String:(const char *)chars]
 #define TOCHARS(str) (char_u *)[str UTF8String]
 /*
@@ -227,7 +225,7 @@ static void reload_netrw_wins_for_buf(buf_T *buf) {
         goto_tabpage_tp(tp, FALSE, FALSE);
         for (; wp != NULL; wp = wp->w_next) {
             if (wp->w_buffer == buf) {
-                sprintf(cmdbuf, "%dwindo execute \"normal \\<Plug>NetrwRefresh\"", wnr);
+                vim_snprintf(cmdbuf, sizeof(cmdbuf), "%dwindo execute \"normal \\<Plug>NetrwRefresh\"", wnr);
                 do_cmdline_cmd((char_u *)cmdbuf);
                 done = YES;
                 break;
@@ -300,15 +298,6 @@ void ivim_reload_buffer_for_mirror(NSString * path) {
     if (need_redraw) {
         update_screen(UPD_NOT_VALID);
     }
-}
-
-static int hex_digit(int c) {
-    if (VIM_ISDIGIT(c))
-        return c - '0';
-    c = TOLOWER_ASC(c);
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    return -1000;
 }
 
 static AppDelegate * appDelegate(void) {
@@ -512,7 +501,7 @@ static id value_of_tv(typval_T * tv) {
             return string_value_of_tv(tv);
             break;
         case VAR_NUMBER:
-            return [NSNumber numberWithInt:tv->vval.v_number];
+            return [NSNumber numberWithLongLong:tv->vval.v_number];
             break;
         case VAR_FLOAT:
             return [NSNumber numberWithDouble:tv->vval.v_float];
@@ -997,7 +986,7 @@ static NSSet<NSString *> *cmds_from_env_paths(void)
     return ret;
 }
 
-static NSArray<NSString *> *available_shell_cmds() {
+static NSArray<NSString *> *available_shell_cmds(void) {
     static NSArray<NSString *> *cmds;
     static NSArray<NSSortDescriptor *> *descriptors;
     if (cmds == NULL) {
@@ -1546,8 +1535,7 @@ gui_mch_show_toolbar(int showit)
  * If a font is not going to be used, free its structure.
  */
     void
-gui_mch_free_font(font)
-    GuiFont	font;
+gui_mch_free_font(GuiFont font)
 {
 //    printf("%s\n",__func__);  
 }
@@ -2132,7 +2120,7 @@ gui_mch_get_screen_dimensions(int *screen_w, int *screen_h)
     
     
 //    CGSize appSize = [[UIScreen mainScreen] applicationFrame].size;
-    int largest_dimension = MAX((int)size.width, (int)size.height);
+    int largest_dimension = (int)fmax(size.width, size.height);
     *screen_w = largest_dimension;
     *screen_h = largest_dimension;
 }
@@ -2359,14 +2347,14 @@ gui_mch_enter_fullscreen(int fuoptions_flags, guicolor_T bg)
 
 
     void
-gui_mch_leave_fullscreen()
+gui_mch_leave_fullscreen(void)
 {
 //    printf("%s\n",__func__);  
 }
 
 
     void
-gui_mch_fuopt_update()
+gui_mch_fuopt_update(void)
 {
 //    printf("%s\n",__func__);  
 }

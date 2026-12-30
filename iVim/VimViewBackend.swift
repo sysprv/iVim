@@ -90,11 +90,11 @@ extension VimView {
             traits.formUnion(.traitItalic)
         }
         if traits != [] {
-            if let ef = self.fontCache[traits] {
+            if let ef = self.fontCache[traits.rawValue] {
                 ret = ef
             } else if let n = ret.copy(with: traits) {
                 ret = n
-                self.fontCache[traits] = n
+                self.fontCache[traits.rawValue] = n
             } else if flags.contains(.italic) {
                 // use underline if italic not available
                 flags.formUnion(.underline)

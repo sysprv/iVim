@@ -588,7 +588,7 @@ static void log_failure(const char *attempt, char_u *cmd) {
     NSLog(@"failed to %s for shell command '%s'.", attempt, cmd);
 }
 
-static NSDictionary *cmd_personalities() {
+static NSDictionary *cmd_personalities(void) {
     static NSDictionary *pts;
     if (pts == nil) {
         NSString *path = [[NSBundle mainBundle] pathForResource:@"commandPersonalities"

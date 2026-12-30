@@ -61,7 +61,8 @@ commit locally. No pushing; ask before anything goes to the phone.
 - Also done: step 9, and `ctags` as a command.
 - The user confirmed all of it on the phone (release build, installed
   directly, 2026-12-30). Not on TestFlight yet: everything after build 6.
-- Next: step 10; the `:sleep` bug; ivish's licence; undotree.
+- Also done: step 10.
+- Next: the `:sleep` bug; ivish's licence; undotree.
 
 ## Plan
 
@@ -86,7 +87,5 @@ commit locally. No pushing; ask before anything goes to the phone.
    conflicts there, and own versions would stop getting upstream's fixes.
 9. **ios_system from source**: done ([ios-system](ios-system.md)); the user's
    call, instead of waiting for a release.
-10. **A build without warnings** (the user's wish), then warnings as errors.
-   Only pedantic kinds may be silenced. Now about 1,200: vim 1,142 (999 are
-   `-Wshorten-64-to-32`), ctags 28, iVim 23. Undeclared functions first:
-   they hide real bugs. Easier with vim as its own target (step 8).
+10. **A build without warnings** in our own code (the user's wish; upstream's
+   don't matter), warnings as errors: done ([build](build.md)).

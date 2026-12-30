@@ -198,5 +198,5 @@ while porting, all checked on the simulator:
 
 - Personal bundle ids, team, URL scheme, display name; entitlements for App
   Group/iCloud removed ([overview](overview.md)).
-- Code coverage off, BOOL prototype, `WARNING_CFLAGS` ([build](build.md)).
+- Code coverage off, BOOL prototype ([build](build.md)).
 - Deployment target 10 → 15, which allowed dropping the pre-iOS 15 code.

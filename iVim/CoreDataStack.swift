@@ -58,7 +58,8 @@ extension CoreDataStack {
     }
     
     private var presentedViewController: UIViewController? {
-        return UIApplication.shared.keyWindow?.rootViewController.flatMap { $0.presentedViewController ?? $0 }
+        return (UIApplication.shared.delegate as? AppDelegate)?.window?
+            .rootViewController.flatMap { $0.presentedViewController ?? $0 }
     }
     
     private func raiseInconsistencyException() {

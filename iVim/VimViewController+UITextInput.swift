@@ -189,12 +189,12 @@ extension VimViewController {
         return VimTextRange(location: newLoc, length: 1)
     }
     
-    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> UITextWritingDirection {
+    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection {
         //print(#function)
         return .leftToRight
     }
     
-    func setBaseWritingDirection(_ writingDirection: UITextWritingDirection, for range: UITextRange) {
+    func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {
         //print(#function)
         return
     }
