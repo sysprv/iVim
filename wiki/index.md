@@ -11,6 +11,7 @@ LLM-maintained knowledge base for this fork; conventions are in
 
 ## Working on it
 
+- [new-mac](new-mac.md) — from a fresh clone to a running simulator build
 - [build](build.md) — fetch-frameworks.sh, simulator/device builds, project quirks
 - [testing](testing.md) — scripted vim tests, diagnosing hangs, simulator settings
 - [device](device.md) — devicectl install/launch, file-copy pitfalls

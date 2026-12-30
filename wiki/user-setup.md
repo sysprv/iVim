@@ -1,8 +1,9 @@
 ---
-updated: 2026-10-07
+updated: 2026-12-30
 ---
 # The user's setup
 
+- Phone: iPhone 17 Pro Max on iOS 27; test on the same simulator model.
 - Vim config: [github.com/sysprv/vimrc](https://github.com/sysprv/vimrc);
   its `INSTALL` script copies `.vimrc`, `.gvimrc`, `.vim/0.vim`,
   `.vim/statusline_defs.vim`, `.vim/indent/python.vim`, `.vim/colors/`.

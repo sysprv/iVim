@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-07
+updated: 2026-12-30
 ---
 # Testing
 
@@ -10,7 +10,7 @@ Mac's Norwegian layout and simulator shortcuts garble them (lost `:`,
 dropped spaces, the app sent to the home screen). Instead:
 
 1. Write a vim script to the app's `Documents/` (simulator:
-   `xcrun simctl get_app_container "iPhone 17 Pro" io.github.sysprv.ivim data`).
+   `xcrun simctl get_app_container "iPhone 17 Pro Max" io.github.sysprv.ivim data`).
 2. Append a guarded `source` of it to `Documents/.vimrc`, keep a backup of
    the original `.vimrc`.
 3. Drive the test with `timer_start()` (start after ~3–4 s: iVim restores

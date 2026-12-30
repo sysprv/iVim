@@ -99,3 +99,13 @@ VimEnter restores the saved view. Moved from known-issues to user-setup.
 
 Wiki and CLAUDE.md now call the person who uses and directs the fork the
 user.
+
+## [2026-12-30] update | New Mac
+
+Moved to macOS 27.3 / Xcode 27.3 with an iOS 27.3 simulator (iPhone 17 Pro
+Max, the user's model). Steps in the new page new-mac; overview, build,
+testing, user-setup and CLAUDE.md updated.
+
+## [2026-12-30] update | Scene lifecycle
+
+Fixed the launch crash of builds made with the iOS 27 SDK; see fixes.

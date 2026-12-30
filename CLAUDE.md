@@ -10,9 +10,9 @@ TestFlight app "iVim sysprv fork". Details live in the wiki (below); read
 - Before the first build: `scripts/fetch-frameworks.sh` (ios_system +
   patched ivish into `Frameworks/`; the project doesn't build without it).
 - Build: `xcodebuild -project iVim.xcodeproj -scheme iVim` for
-  `platform=iOS Simulator,name=iPhone 17 Pro` or the device
-  (`-allowProvisioningUpdates`). Only iOS 26 simulators; the user's
-  iPhone runs iOS 27. More: `wiki/build.md`.
+  `platform=iOS Simulator,name=iPhone 17 Pro Max` or the device
+  (`-allowProvisioningUpdates`). The user's iPhone runs iOS 27. More:
+  `wiki/build.md`; on a new Mac, `wiki/new-mac.md`.
 - Test behaviour with vim scripts sourced from the app's `.vimrc`, not
   osascript keystrokes; see `wiki/testing.md`.
 - Ask the user before writing anything to the phone

@@ -12,49 +12,15 @@ import ios_system
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
+    // set by SceneDelegate; gui_ios.m finds vim's view through it
     var window: UIWindow?
-    private var isLaunchedByURL = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
 //        self.logToFile()
         self.registerUserDefaultsValues()
-//        Start Vim!
-        self.performSelector(
-            onMainThread: #selector(self.VimStarter),
-            with: nil,
-            waitUntilDone: false)
         self.doPossibleCleaning()
-        self.isLaunchedByURL = launchOptions?[.url] != nil
 
         return true
-    }
-    
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any]) -> Bool {
-        var handleNow = true
-        if self.isLaunchedByURL {
-            self.isLaunchedByURL = false
-            if scene_keeper_add_pending_url_task({
-                _ = VimURLHandler(url: url)?.open()
-            }) {
-                handleNow = false
-            }
-        }
-        
-        return !handleNow || VimURLHandler(url: url)?.open() ?? false
-    }
-    
-    func applicationWillEnterForeground(_ application: UIApplication) {
-        gPIM.willEnterForeground()
-    }
-    
-    func applicationDidEnterBackground(_ application: UIApplication) {
-        scenes_keeper_stash();
-        gPIM.didEnterBackground()
-    }
-    
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        // resume focus
-        gui_mch_flush()
     }
     
 //    private func logToFile() {
@@ -88,6 +54,70 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         var argv = args.map { strdup($0) }
         VimMain(Int32(args.count), &argv)
         argv.forEach { free($0) }
+    }
+}
+
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var wasInBackground = false
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene,
+            let app = UIApplication.shared.delegate as? AppDelegate else { return }
+        let url = connectionOptions.urlContexts.first?.url
+        if let window = app.window {
+            // the system dropped the scene in the background and made a
+            // new one; vim still runs and draws in the old window
+            window.windowScene = windowScene
+            self.window = window
+            self.wasInBackground = true
+            window.makeKeyAndVisible()
+            url.map(self.open)
+            return
+        }
+
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = UIStoryboard(name: "Main", bundle: nil)
+            .instantiateInitialViewController()
+        self.window = window
+        app.window = window
+        window.makeKeyAndVisible()
+//        Start Vim! (VimMain doesn't return)
+        app.performSelector(
+            onMainThread: #selector(AppDelegate.VimStarter),
+            with: nil,
+            waitUntilDone: false)
+        if let url = url, !scene_keeper_add_pending_url_task({
+            self.open(url)
+        }) {
+            self.open(url)
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        URLContexts.forEach { self.open($0.url) }
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        // unlike the application's callback, also called at launch
+        guard self.wasInBackground else { return }
+        self.wasInBackground = false
+        gPIM.willEnterForeground()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        self.wasInBackground = true
+        scenes_keeper_stash()
+        gPIM.didEnterBackground()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        // resume focus
+        gui_mch_flush()
+    }
+
+    private func open(_ url: URL) {
+        _ = VimURLHandler(url: url)?.open()
     }
 }
 

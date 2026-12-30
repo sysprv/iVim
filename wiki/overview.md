@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-07
+updated: 2026-12-30
 ---
 # Overview
 
@@ -38,7 +38,7 @@ works on the simulator and on the phone (since TestFlight build 3). Open problem
 
 ## Environment
 
-Mac on macOS 15 with Xcode 26.0, so only iOS 26 simulators; the iPhone runs
-iOS 27, so iOS-27-only behaviour can only be checked on the device
-([build](build.md), [device](device.md), [testing](testing.md)). The
+Since 2026-12-30 a Mac on macOS 27.3 with Xcode 27.3 ([new-mac](new-mac.md));
+before that macOS 15 with Xcode 26.0 and only iOS 26 simulators. The iPhone
+runs iOS 27 ([build](build.md), [device](device.md), [testing](testing.md)). The
 user's vim setup: [user-setup](user-setup.md).

@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-07
+updated: 2026-12-30
 ---
 # Fixes: symptoms and root causes
 
@@ -18,6 +18,26 @@ in the three squashed commits on `ios27-keyboard-fix` plus later ones.
   bottom safe area). Manual frame code removed.
 - Note: the old code also works on the iOS 26 simulator; the bug only
   showed on iOS 27, verified fixed on the phone.
+
+## Crash at launch when built with the iOS 27 SDK
+
+- Symptom: "iVim quit unexpectedly" right after launch, before vim starts;
+  EXC_BREAKPOINT in UIKit's
+  `UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`. Builds
+  made with Xcode 26 are not affected.
+- Cause: apps linked against the iOS 27 SDK must use the UIScene
+  lifecycle; iVim had only the application delegate one.
+- Fix: scene manifest in `Info.plist` and `SceneDelegate` in
+  `VimAppDelegate.swift`, which creates the window, sets
+  `AppDelegate.window` (`gui_ios.m` reads it) and then starts vim.
+- `sceneWillEnterForeground` also fires at launch, unlike the application
+  callback, so it is ignored until the scene has been in the background.
+  If iOS drops the scene and makes a new one, the old window is moved to
+  it, since vim keeps drawing in it (not tested).
+- Checked on the iOS 27.3 simulator: launch, `system()`, `:terminal`,
+  background/foreground, session restore, opening files by URL while
+  running and at launch. The user confirmed a direct install on the
+  phone (2026-12-30); not in a TestFlight build yet.
 
 ## Taps near the bottom land ~30 lines too high
 

@@ -1,5 +1,5 @@
 ---
-updated: 2026-09-28
+updated: 2026-12-30
 ---
 # Build
 
@@ -21,12 +21,15 @@ it, then rebuild iVim.
 ## Simulator
 
     xcodebuild -project iVim.xcodeproj -scheme iVim -configuration Debug \
-      -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+      -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' \
       -derivedDataPath <dir> build
-    xcrun simctl install "iPhone 17 Pro" <dir>/Build/Products/Debug-iphonesimulator/iVim.app
-    xcrun simctl launch "iPhone 17 Pro" io.github.sysprv.ivim
+    xcrun simctl install "iPhone 17 Pro Max" <dir>/Build/Products/Debug-iphonesimulator/iVim.app
+    xcrun simctl launch "iPhone 17 Pro Max" io.github.sysprv.ivim
 
-Only iOS 26 simulators exist on this Mac. Reinstalling moves the app's data
+`simctl` runs the simulator without a window; to see it, open Device Hub
+(Xcode 27's replacement for Simulator.app):
+`open /Applications/Xcode.app/Contents/Applications/DeviceHub.app`.
+Reinstalling moves the app's data
 container; get the path again with `xcrun simctl get_app_container <sim>
 io.github.sysprv.ivim data`.
 
