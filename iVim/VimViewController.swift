@@ -101,7 +101,6 @@ final class VimViewController: UIViewController, UIKeyInput, UITextInput, UIText
     var isNormalPending = false
     
     var shouldShowExtendedBar = false
-    var extendedBarTemporarilyHidden = false
     
     var currentCapslockDst: CapsLockDestination = .none
     

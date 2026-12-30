@@ -25,7 +25,8 @@ Python costs about 6 MB, and nothing until it is first used.
 On the phone, the logs iOS wrote when it ran short of memory (23 to 29
 December, the version before) list iVim suspended with 82 to 85 MB, 12th to
 25th largest of 425 to 887 processes. In none of them was iVim the one that
-was ended; not measured there since.
+was ended. The version with the changes below is on the phone since
+2026-12-30; look at newer logs there when iVim was ended.
 
 ## What was done
 

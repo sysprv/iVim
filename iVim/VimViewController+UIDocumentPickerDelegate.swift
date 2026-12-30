@@ -12,6 +12,12 @@ import UniformTypeIdentifiers
 private final class VimDocumentPicker: UIDocumentPickerViewController {
     /// what to do with the picked documents
     var urlMode = VimURLMode.open
+    
+    /// without this iOS takes the one of the presenting controller, and
+    /// iVim's extended bar covers the picker
+    override var inputAccessoryView: UIView? {
+        return nil
+    }
 }
 
 extension VimViewController: UIDocumentPickerDelegate {
@@ -21,16 +27,7 @@ extension VimViewController: UIDocumentPickerDelegate {
         picker.urlMode = mode
         picker.allowsMultipleSelection = true
         picker.delegate = self
-        self.switchExtendedBarTemporarily(hide: true)
         self.present(picker, animated: true, completion: nil)
-    }
-    
-    private func switchExtendedBarTemporarily(hide: Bool) {
-        guard #available(iOS 11.0, *),
-            self.extendedBarTemporarilyHidden != hide else { return }
-        self.extendedBarTemporarilyHidden = self.shouldShowExtendedBar
-        self.shouldShowExtendedBar = !hide
-        self.reloadInputViews()
     }
     
     @objc func pickDocument() {
@@ -46,15 +43,9 @@ extension VimViewController: UIDocumentPickerDelegate {
     }
     
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        self.switchExtendedBarTemporarily(hide: false)
         let mode = (controller as? VimDocumentPicker)?.urlMode
         for url in urls {
             _ = VimURLHandler(url: url, nonLocalMode: mode)?.open()
         }
-    }
-    
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        self.switchExtendedBarTemporarily(hide: false)
-//        NSLog("document picker cancelled")
     }
 }

@@ -222,6 +222,17 @@ while porting, all checked on the simulator:
   prompt again. It also redraws the more and confirm prompts, which vim
   leaves to the GUI.
 
+## Command line behind the extended bar after `:idocuments`
+
+- Symptom: after closing the document picker vim's window was a few lines
+  taller, with the command line behind the extended keyboard bar.
+- Cause: iVim hid the bar while the picker was open, since it covered the
+  picker, and showed it again afterwards. When the bar comes back while the
+  keyboard does too, `keyboardLayoutGuide` leaves it out.
+- Fix: nothing is hidden any more. The bar covered the picker because iOS
+  looks for an `inputAccessoryView` up the responder chain and found iVim's;
+  `VimDocumentPicker` now says it has none.
+
 ## Questions answered by themselves
 
 - Symptom: `confirm()` and vim's own questions returned "button 4" without

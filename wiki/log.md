@@ -176,3 +176,9 @@ user-setup, build, seams updated.
 
 New page memory: a smaller drawing buffer, none in the background, shared
 regex buffers. index, vim-upgrade, seams, testing updated.
+
+## [2026-12-30] update | Extended bar and the document picker
+
+The user confirmed the version with less memory use on the phone, and found
+the command line behind the extended bar after `:idocuments`: fixed. fixes
+and seams updated.

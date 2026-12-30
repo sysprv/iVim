@@ -58,9 +58,9 @@ commit locally. No pushing; ask before anything goes to the phone.
 - Done: steps 1 to 5, 7, 9 and 10, and the `ios_term.m` part of step 6 except
   the wait loop. Also stopping commands, `ctags`, output during `:sleep`,
   prompts and dialogs ([fixes](fixes.md)), and [less memory](memory.md).
-- On the phone since 2026-12-30, as a directly installed release build, and
-  confirmed by the user: vim 9.2.1629, python, the new ios_system, stopping
-  commands. Everything after that only ran on the simulator.
+- On the phone, as a directly installed release build, and confirmed by the
+  user on 2026-12-30: all of the above. The fix for the extended bar after
+  `:idocuments` came after that.
 - TestFlight still has build 6, from before all of this.
 - Next: ivish's licence; TestFlight build 7 when the user wants it.
 
