@@ -182,3 +182,8 @@ regex buffers. index, vim-upgrade, seams, testing updated.
 The user confirmed the version with less memory use on the phone, and found
 the command line behind the extended bar after `:idocuments`: fixed. fixes
 and seams updated.
+
+## [2026-12-30] update | TestFlight build 7, paused
+
+Build 7 uploaded. release-testflight, overview and seams (status, what to do
+first when returning) updated.

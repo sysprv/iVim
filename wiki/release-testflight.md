@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-07
+updated: 2026-12-30
 ---
 # Release via TestFlight
 
@@ -25,6 +25,7 @@ team B9Y5MBFAT8 (see [overview](overview.md)). Version 2.15.
    `<opts>`: plist with `method` = `app-store-connect`, `destination` =
    `upload` (or `export` to write an .ipa), `teamID` = B9Y5MBFAT8,
    `signingStyle` = `automatic`, `manageAppVersionAndBuildNumber` = false.
+   With `export` first, signing problems show up before anything is uploaded.
 4. Processing takes 5–30 min; the user adds the build to the internal
    testing group if it isn't added automatically, and installs from the
    TestFlight app. TestFlight builds last 90 days.
@@ -33,11 +34,16 @@ team B9Y5MBFAT8 (see [overview](overview.md)). Version 2.15.
 
 - Signing uses a cloud-managed Apple Distribution certificate (nothing in
   the local keychain); that's normal.
-- "Upload Symbols Failed … no dSYM for ivish.framework": harmless (only
-  crash symbolication). Fix would be building ivish with dSYMs in
-  `fetch-frameworks.sh` and passing them to `-create-xcframework`.
-- App Store Connect raises the minimum SDK every spring; Xcode 26 is
-  accepted for now, a newer Xcode (and macOS) will eventually be needed.
+- "Upload Symbols Failed … did not include a dSYM", about 50 times for
+  python's frameworks: harmless (only crash symbolication; python.org's build
+  has none). Ours have them.
+- **Which install lasts longer:** a TestFlight build stops working 90 days
+  after the upload. A direct install ([device](device.md)) lasts as long as
+  its profile: a year with the paid account (a week with a free one), and
+  needs Developer Mode on the phone. Installing one replaces the other and keeps the
+  files. TestFlight may update by itself (a switch per app in TestFlight).
+- App Store Connect raises the minimum SDK every spring; build 7 was made
+  with Xcode 27.3.
 - The share extension is still built and shows in share sheets but can't
   work without an App Group; removing it is an open option.
 
@@ -54,3 +60,6 @@ team B9Y5MBFAT8 (see [overview](overview.md)). Version 2.15.
 - Build 6 (2026-10-06): no keyboard reset on taps
   ([fix](fixes.md#taps-near-the-bottom-land-30-lines-too-high)); verified
   on the phone.
+- Build 7 (2026-12-30): vim 9.2.1629, python 3.15.3, ios_system from source,
+  undotree, less memory and many fixes ([log](log.md)). The same code was
+  confirmed on the phone as a direct install. Expires around 2027-03-30.
