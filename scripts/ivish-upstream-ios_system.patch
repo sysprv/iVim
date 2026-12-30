@@ -1,5 +1,47 @@
+diff --git a/ivish/LineReader.swift b/ivish/LineReader.swift
+index a9fb7e4..774990b 100644
+--- a/ivish/LineReader.swift
++++ b/ivish/LineReader.swift
+@@ -148,6 +148,9 @@ public class LineReader {
+     var oldCursorLoc: Int = 0
+     var escapingState: EscapingState?
+     var inputFileHandle: FileHandle?
++    /// set to make `readline()` end as at the end of input; a read that is
++    /// already waiting has to be woken by writing something to the input
++    var hungUp = false
+     
+     typealias HintCallback = (String) -> (String?, AnsiCode?)
+     var hintCallback: HintCallback?
+@@ -486,7 +489,7 @@ private extension String {
+ }
+ 
+ public extension LineReader {
+-    private func readInput() -> String? {
++    private func readInput() throws -> String? {
+         let len = Int(PIPE_BUF)
+         let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: len)
+         defer {
+@@ -494,6 +497,9 @@ public extension LineReader {
+             bytes.deallocate()
+         }
+         let readLen = read(self.input, bytes, len)
++        if readLen <= 0 || self.hungUp {
++            throw LineReaderException.eof
++        }
+         let data = Data(bytes: bytes, count: readLen)
+         
+         return String(data: data, encoding: .utf8)
+@@ -792,7 +798,7 @@ public extension LineReader {
+     func readline() throws -> String {
+         let state = try self.createLineState()
+         while true {
+-            guard let input = self.readInput() else { continue }
++            guard let input = try self.readInput() else { continue }
+             if let rv = try self.handle(input: input, lineState: state) {
+                 return rv
+             }
 diff --git a/ivish/Shell.swift b/ivish/Shell.swift
-index 488450c..582e89c 100644
+index 488450c..660d7c8 100644
 --- a/ivish/Shell.swift
 +++ b/ivish/Shell.swift
 @@ -57,6 +57,12 @@ public class Shell: NSObject {
@@ -15,7 +57,65 @@ index 488450c..582e89c 100644
      private var isRootShell = false
      typealias CommandRunner = (String, UnsafeRawPointer?) -> Int32
      private var commandRunner: CommandRunner?
-@@ -475,10 +481,10 @@ extension Shell {
+@@ -227,7 +233,11 @@ extension Shell {
+         self.currentInputReceiver = self.shellInputPipe?.output
+         self.inputFileHandle?.readabilityHandler = {
+             let data = $0.availableData
+-            if data.count > 0 {
++            if data.count == 0 {
++                // the terminal is gone
++                $0.readabilityHandler = nil
++                self.hangUp()
++            } else {
+                 if let wfd = self.currentInputReceiver {
+                     data.withUnsafeBytes {
+                         _ = write(wfd, $0.baseAddress, data.count)
+@@ -240,6 +250,44 @@ extension Shell {
+         self.setupCmdPipes()
+     }
+     
++    /// end the shell from another thread: stop the running command and make
++    /// the prompt see the end of input, so that `start()` cleans up as usual
++    /// (cancelling its thread leaves handlers on closed files, which crash)
++    private func hangUp() {
++        guard let reader = self.lnReader, !reader.hungUp else { return }
++        reader.hungUp = true
++        self.withCurrentCommand {
++            // -1: ios_system is still starting it
++            if let tid = ios_getThreadId($0.pid),
++                Int(bitPattern: tid) != -1 {
++                // the signal (iVim has a handler, by default it's ignored)
++                // interrupts system calls that don't notice the cancelling
++                pthread_kill(tid, SIGURG)
++                pthread_cancel(tid)
++            }
++        }
++        if let wfd = self.shellInputPipe?.output {
++            "\n".write(to: wfd)
++        }
++    }
++    
++    private static var running = [UInt: Shell]()
++    private static let runningLock = NSLock()
++    
++    private static func setRunning(_ shell: Shell?) {
++        self.runningLock.lock()
++        self.running[UInt(bitPattern: pthread_self())] = shell
++        self.runningLock.unlock()
++    }
++    
++    /// hang up the interactive shell started on the given thread
++    @objc public static func hangUp(thread: UInt) {
++        self.runningLock.lock()
++        let shell = self.running[thread]
++        self.runningLock.unlock()
++        shell?.hangUp()
++    }
++    
+     private func setupCmdPipes() {
+         self.cmdLnReader?.readlineAsynchronously { (line, error) in
+             var err: Error?
+@@ -475,43 +523,43 @@ extension Shell {
      /// values of `COLUMNS`, `ROWS` or `LINES` are intercepted
      /// and need to save via `ios_setWindowSize` for each
      /// session
@@ -28,7 +128,12 @@ index 488450c..582e89c 100644
      }
      
      private func runCommand(_ cmd: String) -> Int32 {
-@@ -488,30 +494,27 @@ extension Shell {
++        if self.lnReader?.hungUp ?? false {
++            return 129 // as for SIGHUP
++        }
+         var ret: Int32 = 0
+         let uuid = UUID().uuidString
+         self.currentForegroundCmd = uuid
          
          let pid = ios_fork()
          self.queue.sync {
@@ -80,7 +185,16 @@ index 488450c..582e89c 100644
              }
          }
          
-@@ -1028,10 +1031,8 @@ internal struct CommandInfo {
+@@ -574,6 +622,8 @@ extension Shell {
+         if self.lnReader == nil || self.cmdLnReader == nil {
+             return 1// failed to create necessary pipes
+         }
++        Self.setRunning(self)
++        defer { Self.setRunning(nil) }
+         while !self.done {
+             do {
+                 self.putString(self.prompt, to: self.errorFileNo, force: self.shouldForcePromptToStderr)
+@@ -1028,10 +1078,8 @@ internal struct CommandInfo {
      let sid: UInt
      
      var intCandidate: String? {
@@ -93,7 +207,7 @@ index 488450c..582e89c 100644
      }
  }
  
-@@ -1162,12 +1163,6 @@ extension Shell {
+@@ -1162,12 +1210,6 @@ extension Shell {
              }
              let stdoutFileNo = fileno(stdoutFile)
              let stderrFileNo = fileno(stderrFile)
@@ -106,3 +220,30 @@ index 488450c..582e89c 100644
              // make the dummy root shell
              let shell = Shell(stdoutFileNo: stdoutFileNo,
                                stderrFileNo: stderrFileNo,
+diff --git a/ivish/ivish.h b/ivish/ivish.h
+index 98d4923..28d738a 100644
+--- a/ivish/ivish.h
++++ b/ivish/ivish.h
+@@ -18,3 +18,6 @@ FOUNDATION_EXPORT const unsigned char ivishVersionString[];
+ // In this header, you should import all the public headers of your framework using statements like #import <ivish/PublicHeader.h>
+ 
+ int ivish_run_as_root_cmd(NSString *cmd, FILE *in_file, FILE *out_file, FILE *err_file, void *callbacks, int (^runner)(NSString *, const void *));
++
++// End the interactive shell whose ivish_main() runs on the given thread.
++void ivish_hang_up(pthread_t thread);
+diff --git a/ivish/main.m b/ivish/main.m
+index b0dd6a1..54261f7 100644
+--- a/ivish/main.m
++++ b/ivish/main.m
+@@ -25,6 +25,11 @@ int ivish_main(int argc, char *argv[])
+     return ret;
+ }
+ 
++void ivish_hang_up(pthread_t thread)
++{
++    [Shell hangUpWithThread:(NSUInteger)thread];
++}
++
+ int ivish_run_as_root_cmd(NSString *cmd, FILE *in_file, FILE *out_file, FILE *err_file, void *callbacks, int (^runner)(NSString *, const void *))
+ {
+     return [Shell runRootCommand:cmd

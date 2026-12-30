@@ -1904,6 +1904,7 @@
 				DEVELOPMENT_TEAM = B9Y5MBFAT8;
 				ENABLE_BITCODE = NO;
 				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_DEBUG_DYLIB = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
@@ -1920,6 +1921,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 2.15;
+				OTHER_LDFLAGS = "-Wl,-exported_symbol,_ctags_command_main";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.sysprv.ivim;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PYTHON_SLICE = "ios-arm64";
@@ -1947,6 +1949,7 @@
 				DEVELOPMENT_TEAM = B9Y5MBFAT8;
 				ENABLE_BITCODE = NO;
 				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_DEBUG_DYLIB = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
@@ -1963,6 +1966,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 2.15;
+				OTHER_LDFLAGS = "-Wl,-exported_symbol,_ctags_command_main";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.sysprv.ivim;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PYTHON_SLICE = "ios-arm64";

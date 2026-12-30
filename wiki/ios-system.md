@@ -3,8 +3,11 @@ updated: 2026-12-30
 ---
 # ios_system and the one-process model
 
-[holzschu/ios_system](https://github.com/holzschu/ios_system), pinned in
-`scripts/fetch-frameworks.sh` (v3.0.6). iOS forbids starting processes, so
+[holzschu/ios_system](https://github.com/holzschu/ios_system), built from a
+pinned commit of its main branch (2026-12-23) by
+`scripts/fetch-frameworks.sh`. The last release, v3.0.6, deadlocks with two
+commands in one folder. To update: change `IOS_SYSTEM_COMMIT`, run the script
+and all three modes of the [smoke test](testing.md#smoke-test). iOS forbids starting processes, so
 everything runs inside the iVim process:
 
 - Commands are frameworks (`files`, `text`, `shell`, `tar`, `awk`) with
@@ -42,6 +45,8 @@ modified ios_system. Differences found, and how they're handled:
 | `ios_progname()` returns the app's name outside the command | `ios_term_run()` records each command's name (`process_progname()`) |
 | `ios_closeSession()` leaves no current session → later cleanup crashes | ivish uses one session per shell |
 | extra commands only loaded when side-loading | `addCommandList()` for `Resources/extraCommandsDictionary.plist` (ivish, ctags) |
+| functions in the app are looked up with `dlsym()` in its main binary | `MAIN` in that list; `ENABLE_DEBUG_DYLIB = NO`, and `OTHER_LDFLAGS` exports `ctags_command_main` |
+| `kill()` acts on the whole process | `ios_term_kill()` ([fixes](fixes.md#stopping-commands)) |
 | no TTY provider/restorer, non-TTY fds, per-session command names | patched out of ivish; see [known-issues](known-issues.md) |
 | `ios_setWindowSize` takes a session id | adapted in the ivish patch |
 

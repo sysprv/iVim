@@ -1173,8 +1173,6 @@ gui_mch_update(void)
 
 
 /* Flush any output to the screen */
-extern int ivim_post_done;
-extern BOOL should_auto_restore(void);
     void
 gui_mch_flush(void)
 {

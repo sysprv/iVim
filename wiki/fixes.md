@@ -164,6 +164,36 @@ while porting, all checked on the simulator:
   `:terminal` keeps colours. `system()` still sees `TERM=xterm` (upstream
   sets no child environment there), but its output isn't a tty for ls.
 
+## Stopping commands
+
+- Symptoms: `job_stop(job, 'kill')`, wiping out a running terminal and
+  `:qall!` with one ended iVim or hung; plain `job_stop()` did nothing; two
+  commands at once in one folder could deadlock.
+- Causes: ios_system's `kill()` is `pthread_kill()`, and SIGKILL acts on the
+  whole process. Other signals never arrived, since commands inherit the
+  blocked signals of dispatch queue threads. And v3.0.6 holds its process
+  lock while a command waits for access to the current folder, which another
+  command keeps for as long as it runs.
+- Fixes: vim's `kill` is `ios_term_kill()` (`ios_term.m`), which cancels the
+  command's thread, after a SIGURG that interrupts system calls that ignore
+  cancelling (`kevent()` in `tail -f`; in this order, as cancelled threads
+  get no signals). ivish has several threads, so it gets a hang-up instead:
+  `ivish_hang_up()`, also when its input closes ([ivish](ivish.md)).
+  The folder lock is fixed in the newer ios_system now used.
+- Found on the way, with the Address Sanitizer: `gui_ios.m` read the 1-byte
+  `ivim_post_done` as an `int`. By reading: the session lock in `ios_term.m`
+  locked nothing, and session names were pointers to temporary strings.
+
+## `ctags` as a shell command
+
+- Symptom: "command not found"; `:ictags` worked.
+- Causes: registered as `SELF`, which ios_system looks up in itself. As
+  `MAIN` it needs the function in the app's main binary (debug builds put
+  code in a separate library) and exported (release builds hide it). And the
+  port only had output and `exit()` handling for `:ictags`.
+- Fix: the settings in [ios-system](ios-system.md), and `run_ctags()` in
+  `ctags58/ctags_ios.m`, shared by both ways and one at a time.
+
 ## Smaller
 
 - Personal bundle ids, team, URL scheme, display name; entitlements for App

@@ -8,11 +8,11 @@
 
 #import <Foundation/Foundation.h>
 #import <setjmp.h>
+#import <pthread.h>
+#import <ios_system/ios_system.h>
 
 static jmp_buf _ctags_j_buf;
 static int _ctags_offset = 1;
-static const char * _stdout_fn = NULL;
-static const char * _stderr_fn = NULL;
 FILE * ctags_stdout;
 FILE * ctags_stderr;
 
@@ -95,24 +95,49 @@ static NSString * get_contents_of_file(const char * path, FILE ** fp) {
     return contents;
 }
 
-extern NSArray * call_ctags(int argc, char ** argv) {
+/*
+ * ctags keeps its state in globals, so only one runs at a time. It ends with
+ * exit(), which comes back here; it can't be cancelled halfway.
+ */
+static int run_ctags(int argc, char ** argv, FILE * out, FILE * err) {
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    int cancel_state;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
+    pthread_mutex_lock(&mutex);
+    ctags_stdout = out;
+    ctags_stderr = err;
     int j_ret = setjmp(_ctags_j_buf);
     if (!j_ret) {
-        _stdout_fn = assign_ctags_stream(&ctags_stdout, "ctags_stdout");
-        _stderr_fn = assign_ctags_stream(&ctags_stderr, "ctags_stderr");
         ctags_main(argc, argv);
     } else {
         ctags_clean_up();
-//        printf("ctags main done.\n");
     }
-    NSString * stdout_contents = get_contents_of_file(_stdout_fn, &ctags_stdout);
-    NSString * stderr_contents = get_contents_of_file(_stderr_fn, &ctags_stderr);
-    _stdout_fn = NULL;
-    _stderr_fn = NULL;
-    NSArray * result = [NSArray arrayWithObjects:
-                        stdout_contents,
-                        stderr_contents,
-                        nil];
+    fflush(out);
+    fflush(err);
+    ctags_stdout = NULL;
+    ctags_stderr = NULL;
+    pthread_mutex_unlock(&mutex);
+    pthread_setcancelstate(cancel_state, NULL);
     
-    return result;
+    return j_ret ? j_ret - _ctags_offset : 0;
+}
+
+// the shell command (see Resources/extraCommandsDictionary.plist); found with
+// dlsym(), so OTHER_LDFLAGS exports it
+__attribute__((visibility("default")))
+extern int ctags_command_main(int argc, char ** argv) {
+    return run_ctags(argc, argv, thread_stdout, thread_stderr);
+}
+
+// :ictags
+extern NSArray * call_ctags(int argc, char ** argv) {
+    FILE * out;
+    FILE * err;
+    const char * out_fn = assign_ctags_stream(&out, "ctags_stdout");
+    const char * err_fn = assign_ctags_stream(&err, "ctags_stderr");
+    run_ctags(argc, argv, out, err);
+    NSString * stdout_contents = get_contents_of_file(out_fn, &out);
+    NSString * stderr_contents = get_contents_of_file(err_fn, &err);
+    
+    return @[stdout_contents, stderr_contents];
 }

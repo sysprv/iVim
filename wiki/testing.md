@@ -5,14 +5,24 @@ updated: 2026-12-30
 
 ## Smoke test
 
-    scripts/smoke-test.sh [iVim.app]
+    scripts/smoke-test.sh [--release | --asan | iVim.app]
 
 Run it before every commit that touches code, and after every upgrade. It
 builds iVim (or takes a simulator build), installs it on a simulator of its
 own ("iVim smoke test", created when missing) and prints ok/FAIL per check;
-exit status 0 means all passed. About 50 s. Logs and a screenshot go to
-`build/smoke/`; look at the screenshot for layout problems, which it doesn't
-check.
+exit status 0 means all passed. About 50 s. Look at `screen.png` in
+`build/smoke/` for layout problems, which it doesn't check, and read the
+logs there, also when all passed: `stderr<n>.log` (by launch) and `app.log`.
+When iVim hangs, `hang.txt` has the stacks of all threads.
+
+`--release` (in `build/smoke-release/`) builds as for the phone: run it before
+putting anything on the phone, and after changing project settings. It has
+found bugs that debug builds hide.
+
+`--asan` (in `build/smoke-asan/`) builds with the Address Sanitizer, which
+stops at the first bad memory access in our code and prints both stacks in
+stderr. Run it after changes in C or Objective-C. It doesn't see inside the
+frameworks.
 
 - `scripts/smoke-test.vim` runs inside iVim: features, `system()`, `:!`,
   jobs, `:terminal` with ivish, `:ictags`, guifont, files, runtime. Add new
@@ -21,7 +31,8 @@ check.
   running and at launch), background, session restore, quitting, crashes.
 
 Not covered: the keyboard, taps, the phone. In scripts, wait with timers and
-not with `:sleep` ([known-issues](known-issues.md)).
+not with `:sleep` ([known-issues](known-issues.md)). In logs, the garbled
+"session:" names are normal: ios_system prints iVim's context pointer.
 
 ## Scripted tests inside vim
 
@@ -63,6 +74,8 @@ along; get the path again).
 
 ## Diagnosing
 
+- For hangs and deadlocks, all threads at once:
+  `lldb -p <pid> -o "thread backtrace all" -o detach -o quit`.
 - `sample <pid> 1` shows where a hang is (find the pid with
   `pgrep -f "iVim.app/iVim"`); CPU at 0 % means waiting, ~100 % a loop.
 - `xcrun simctl spawn <sim> log show --last 2m --predicate 'process ==

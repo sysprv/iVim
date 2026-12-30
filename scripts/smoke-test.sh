@@ -4,10 +4,16 @@
 # side (smoke-test.vim) and the app's (opening files, background, session
 # restore, quitting).
 #
-# Usage: scripts/smoke-test.sh [path/to/iVim.app]
+# Usage: scripts/smoke-test.sh [--release | --asan | path/to/iVim.app]
 #
-# With an .app (built for the simulator) nothing is built.  Exit status is 0
-# when everything passed.  Logs and a screenshot go to build/smoke/.
+# --release builds as for the phone, but for the simulator.  --asan builds with
+# the Address Sanitizer, which ends iVim at the first bad memory access; its
+# report is in the stderr log.  With an .app (built for the simulator) nothing
+# is built.  Exit status is 0 when everything passed.
+#
+# A screenshot and complete logs go to build/smoke/ (or smoke-release/,
+# smoke-asan/): what iVim wrote to stdout and stderr, by launch, and app.log,
+# the system log.  Read them, also when everything passed.
 
 set -u
 
@@ -18,7 +24,15 @@ SIM_TYPE=${SIM_TYPE:-iPhone 17 Pro Max}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 OUT="$ROOT/build/smoke"
-APP=${1:-}
+APP=
+BUILD_OPTIONS=()
+CONFIGURATION=Debug
+case ${1:-} in
+--release) OUT="$OUT-release"; CONFIGURATION=Release
+    BUILD_OPTIONS=(ONLY_ACTIVE_ARCH=YES) ;;
+--asan) OUT="$OUT-asan"; BUILD_OPTIONS=(-enableAddressSanitizer YES) ;;
+*) APP=${1:-} ;;
+esac
 FAILED=0
 mkdir -p "$OUT"
 
@@ -44,16 +58,19 @@ print(next((d["udid"] for ds in json.load(sys.stdin)["devices"].values()
 [ -n "$SIM" ] || SIM=$(xcrun simctl create "$SIM_NAME" "$SIM_TYPE" 2> /dev/null) ||
     die "can't create a simulator ($SIM_TYPE)"
 
+# still booted only if an earlier run was cut short, maybe with iVim hanging
+xcrun simctl shutdown "$SIM" 2> /dev/null
 xcrun simctl bootstatus "$SIM" -b > "$OUT/boot.log" 2>&1 &
 BOOT=$!
 if [ -z "$APP" ]; then
     xcodebuild -project "$ROOT/iVim.xcodeproj" -scheme iVim \
-        -configuration Debug -destination "id=$SIM" \
-        -derivedDataPath "$OUT/dd" build > "$OUT/build.log" 2>&1 || {
+        -configuration $CONFIGURATION -destination "id=$SIM" \
+        -derivedDataPath "$OUT/dd" ${BUILD_OPTIONS[@]+"${BUILD_OPTIONS[@]}"} \
+        build > "$OUT/build.log" 2>&1 || {
         grep -E 'error:' "$OUT/build.log" | sort -u | head -20
         die "build failed, see $OUT/build.log"
     }
-    APP="$OUT/dd/Build/Products/Debug-iphonesimulator/iVim.app"
+    APP="$OUT/dd/Build/Products/$CONFIGURATION-iphonesimulator/iVim.app"
 fi
 [ -d "$APP" ] || die "no such app: $APP"
 wait $BOOT || die "simulator doesn't boot, see $OUT/boot.log"
@@ -63,6 +80,9 @@ trap 'xcrun simctl terminate "$SIM" $BUNDLE 2>/dev/null
 # -- a fresh install
 
 touch "$OUT/start"
+rm -f "$OUT"/std*.log
+START=$(date '+%Y-%m-%d %H:%M:%S')
+LAUNCHES=0
 xcrun simctl spawn "$SIM" defaults write com.apple.keyboard.preferences \
     DidShowContinuousPathIntroduction -bool true
 xcrun simctl uninstall "$SIM" $BUNDLE
@@ -74,7 +94,11 @@ echo 'source ~/smoke-test.vim' > "$DOCS/.vimrc"
 touch "$DOCS/smoke.run"
 for f in one two three; do echo $f > "$DOCS/$f.txt"; done
 
-launch() { PID=$(xcrun simctl launch "$SIM" $BUNDLE 2>&1 | sed 's/.*: //'); }
+launch() {
+    LAUNCHES=$((LAUNCHES + 1))
+    PID=$(xcrun simctl launch --stdout="$OUT/stdout$LAUNCHES.log" \
+        --stderr="$OUT/stderr$LAUNCHES.log" "$SIM" $BUNDLE 2>&1 | sed 's/.*: //')
+}
 background() { xcrun simctl launch "$SIM" com.apple.Preferences > /dev/null; }
 open_file() { xcrun simctl openurl "$SIM" "file://$DOCS/$1"; }
 running() { kill -0 "$PID" 2> /dev/null; }
@@ -114,7 +138,9 @@ done < <(cat "$DOCS/smoke.out" 2> /dev/null)
 if gone; then
     fail "launch" "iVim isn't running any more"
 elif ! grep -qs '^done' "$DOCS/smoke.out"; then
-    fail "vim tests" "not finished after 60 s"
+    fail "vim tests" "not finished after 60 s, see $OUT/hang.txt"
+    sample "$PID" 2 -file "$OUT/hang.txt" > /dev/null 2>&1
+    kill -9 "$PID"
 fi
 xcrun simctl io "$SIM" screenshot "$OUT/screen.png" > /dev/null 2>&1
 
@@ -154,6 +180,8 @@ crash_reports() {
 if [ $FAILED = 1 ] && gone; then wait_for 10 crash_reports > /dev/null; fi
 for r in $(crash_reports); do fail "crash" "$r"; done
 
-echo "screenshot: $OUT/screen.png"
+xcrun simctl spawn "$SIM" log show --start "$START" --info --style compact \
+    --predicate 'process == "iVim"' > "$OUT/app.log" 2>&1
+echo "screenshot and logs: $OUT"
 [ $FAILED = 0 ] && echo "all passed" || echo "FAILED"
 exit $FAILED

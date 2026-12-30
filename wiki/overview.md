@@ -20,7 +20,9 @@ ivish and external commands ([ios-system](ios-system.md), [ivish](ivish.md)),
 `:q`, the cursor with `blinkon0`, `guifont` sizes, taps near the bottom
 of the window (build 6). All fixes with root
 causes: [fixes](fixes.md). Vim 9.2.1629 ([vim-upgrade](vim-upgrade.md))
-passes the [smoke test](testing.md#smoke-test); the phone still has 9.2.1135. Open problems: [known-issues](known-issues.md).
+passes the [smoke test](testing.md#smoke-test) and works on the phone, with
+python and the new ios_system (direct install, 2026-12-30). TestFlight still
+has build 6, with 9.2.1135. Open problems: [known-issues](known-issues.md).
 
 ## Identity and decisions
 

@@ -80,8 +80,7 @@ them into `Frameworks/` (needs Xcode, git, curl, unzip):
 
     scripts/fetch-frameworks.sh
 
-This downloads [ios_system](https://github.com/holzschu/ios_system) and
-builds [ivish](https://github.com/terrychou/ivish), patched to work with
+This builds [ios_system](https://github.com/holzschu/ios_system) and [ivish](https://github.com/terrychou/ivish), patched to work with
 upstream ios_system. Re-running it only redoes what changed.
 
 It also downloads the official iOS build of Python from python.org.

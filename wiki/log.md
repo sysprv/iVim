@@ -138,3 +138,20 @@ it.
 `:py3` works, from python.org's iOS build; new page python. Tested with the
 user's own config too (notes in user-setup). README, build, overview,
 known-issues and seams updated.
+
+## [2026-12-30] update | Stopping commands
+
+Killing jobs and wiping terminals no longer ends or hangs iVim; deadlock
+between two commands avoided. Smoke test: complete logs, `--asan`, stop and
+wipe checks. fixes, known-issues, ivish, testing, seams updated.
+
+## [2026-12-30] update | ios_system from source, release mode
+
+ios_system is built from its main branch; `ctags` works as a command; binary
+python modules load in release builds. The smoke test has a `--release` mode.
+ios-system, build, fixes, known-issues, python, testing, seams updated.
+
+## [2026-12-30] update | Verified on the phone
+
+The user confirmed vim 9.2.1629, python and the new ios_system on the phone,
+as a directly installed release build.

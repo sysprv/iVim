@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Commands iVim adds to ios_system's commandDictionary.plist:
-     name = [framework/binary or SELF, entry function, getopt string, file|directory|no] -->
+     name = [framework/binary or MAIN (the app itself), entry function,
+     getopt string, file|directory|no] -->
 <plist version="1.0">
 <dict>
 	<key>ivish</key>
@@ -13,8 +14,8 @@
 	</array>
 	<key>ctags</key>
 	<array>
-		<string>SELF</string>
-		<string>ctags_main</string>
+		<string>MAIN</string>
+		<string>ctags_command_main</string>
 		<string></string>
 		<string>file</string>
 	</array>

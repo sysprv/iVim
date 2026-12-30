@@ -15,18 +15,14 @@
 
 
 static void log_failure(const char *attempt, char_u *cmd);
-static const char *sid_from_session_id(NSString *session_id)
-{
-    return [session_id cStringUsingEncoding:NSUTF8StringEncoding];
-}
-
 typedef NSMutableDictionary<NSString *, id> ProcessInfo;
 typedef NSMutableDictionary<NSString *, ProcessInfo *> ProcessTable;
 static NSString *kProcessInfoSessionID = @"PISessionID";
 static NSString *kProcessInfoExitCode = @"PIExitCode";
 static NSString *kProcessInfoSAHandler = @"PISAHandler";
 static NSString *kProcessInfoProgName = @"PIProgName";
-typedef void (^SessionSwitchTask)(NSString *sessionID);
+static NSString *kProcessInfoSignal = @"PISignal";
+typedef void (^SessionSwitchTask)(const char *session_id);
 
 static dispatch_queue_t barrier_queue(void)
 {
@@ -130,25 +126,35 @@ static NSNumber *process_exit_code(pid_t pid)
     return ret;
 }
 
+/*
+ * ios_system identifies a session by the address of its name, and keeps using
+ * the name after the session is closed. So each process gets a name of its own
+ * that is never freed (37 bytes per command).
+ */
 static void switch_to_session_for_pid_safely(pid_t pid,
                                              SessionSwitchTask task)
 {
-    
-    static NSString *currentSessionID;
-    @synchronized (currentSessionID) {
-        __block NSString *session_id = nil;
+    static const char *current_session;
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        lock = [NSObject new];
+    });
+    @synchronized (lock) {
+        __block const char *session_id = NULL;
         read_process_info_safely(pid, ^(ProcessInfo *info) {
-            session_id = info[kProcessInfoSessionID];
+            session_id = [info[kProcessInfoSessionID] pointerValue];
         });
-        if (session_id == nil) {
-            session_id = [[NSUUID UUID] UUIDString];
+        if (session_id == NULL) {
+            session_id = strdup([[[NSUUID UUID] UUIDString] UTF8String]);
+            NSValue *value = [NSValue valueWithPointer:session_id];
             change_process_info_safely(pid, ^(ProcessInfo *info) {
-                info[kProcessInfoSessionID] = session_id;
+                info[kProcessInfoSessionID] = value;
             });
         }
-        if (![currentSessionID isEqualToString:session_id]) {
-            ios_switchSession(sid_from_session_id(session_id));
-            currentSessionID = session_id;
+        if (current_session != session_id) {
+            ios_switchSession(session_id);
+            current_session = session_id;
         }
         task(session_id);
     }
@@ -163,7 +169,7 @@ static void set_process_exit_code(pid_t pid, int code)
 
 static void update_process_exit_code(pid_t pid)
 {
-    switch_to_session_for_pid_safely(pid, ^(NSString *sessionID) {
+    switch_to_session_for_pid_safely(pid, ^(const char *session_id) {
         set_process_exit_code(pid, ios_getCommandStatus());
     });
 }
@@ -362,6 +368,31 @@ static ivish_context_t ivish_context = {
 
 // --------------- /ivish callbacks ------------------
 
+/*
+ * cancelling a command's thread
+ *
+ * Some system calls (kevent() in "tail -f") don't notice pthread_cancel().
+ * A signal interrupts them: SIGURG, because without a handler it is ignored.
+ */
+static void ignore_signal(int sig)
+{
+}
+
+// call on the thread that starts the command, which inherits the signal mask;
+// dispatch queues block signals
+static void allow_cancel_signal(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        struct sigaction sa = { .sa_handler = ignore_signal };
+        sigaction(SIGURG, &sa, NULL);  // no SA_RESTART
+    });
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGURG);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+}
+
 typedef void (^ __nullable CommandCompletion)(void);
 static void ios_term_run(char_u *name,
                               pid_t pid,
@@ -411,9 +442,9 @@ static void ios_term_run(char_u *name,
     char **envp = copy_command_environment();
     // start command asynchronously
     dispatch_async(cmd_queue, ^{
-        __block NSString *session_id = nil;
-        switch_to_session_for_pid_safely(pid, ^(NSString *sessionID) {
-            session_id = sessionID;
+        __block const char *command_session = NULL;
+        switch_to_session_for_pid_safely(pid, ^(const char *session_id) {
+            command_session = session_id;
             thread_stdin = nil;
             thread_stdout = nil;
             thread_stderr = nil;
@@ -424,6 +455,7 @@ static void ios_term_run(char_u *name,
         });
         storeEnvironment(envp);  // copied by the command task() starts
         free_environment(envp);
+        allow_cancel_signal();
         task();
         fclose(in_file);
         if (err_file != out_file) {
@@ -434,7 +466,7 @@ static void ios_term_run(char_u *name,
             completion();
         }
         update_process_exit_code(pid);
-        ios_closeSession(sid_from_session_id(session_id));
+        ios_closeSession(command_session);
     });
 }
 
@@ -472,6 +504,51 @@ void ios_term_exit_process(int status)
     _Exit(status);
 }
 
+/*
+ * kill() for vim: end a command by cancelling its thread
+ *
+ * ios_killpid() sends the signal to the thread with pthread_kill(), but
+ * signals act on the whole process: SIGKILL would end iVim. ivish has more
+ * threads than one, it ends itself.
+ */
+static void end_command(pid_t pid)
+{
+    pthread_t thread = ios_getThreadId(pid);
+    if (thread == (pthread_t)-1) {
+        // ios_system is still starting it
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
+                       dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            if (has_process(pid)) {
+                end_command(pid);
+            }
+        });
+    } else if (thread == NULL) {
+        // it has ended
+    } else if ([process_progname(pid) isEqualToString:@"ivish"]) {
+        ivish_hang_up(thread);
+    } else {
+        // in this order: a cancelled thread doesn't get signals any more
+        pthread_kill(thread, SIGURG);
+        pthread_cancel(thread);
+    }
+}
+
+int ios_term_kill(pid_t pid, int sig)
+{
+    if (sig != SIGKILL && sig != SIGTERM && sig != SIGHUP && sig != SIGQUIT) {
+        return ios_killpid(pid, sig);
+    }
+    // vim also signals -pid, the process group, which commands don't have
+    if (has_process(pid) && process_exit_code(pid) == nil) {
+        change_process_info_safely(pid, ^(ProcessInfo *info) {
+            info[kProcessInfoSignal] = @(sig);
+        });
+        end_command(pid);
+    }
+    
+    return 0;
+}
+
 __attribute__ ((optnone)) pid_t ios_term_waitpid(pid_t pid,
                                                  int *stat_loc,
                                                  int options)
@@ -493,7 +570,12 @@ __attribute__ ((optnone)) pid_t ios_term_waitpid(pid_t pid,
     }
     if (exit_code != nil) {
         if (stat_loc) {
-            *stat_loc = W_EXITCODE([exit_code intValue], 0);
+            __block int sig = 0;
+            read_process_info_safely(pid, ^(ProcessInfo *info) {
+                sig = [info[kProcessInfoSignal] intValue];
+            });
+            *stat_loc = sig != 0 ? W_EXITCODE(0, sig) :
+                W_EXITCODE([exit_code intValue], 0);
         }
         // process exited, delete its info from process table
         delete_process_info(pid);
@@ -857,7 +939,7 @@ int ios_term_handle_channel_input(channel_T *channel,
     vim_strncpy(ta_buf, buf, len);
     int out_fd = echo_fd_for_channel(channel);
     pid_t pid = channel->ch_job->jv_pid;
-    switch_to_session_for_pid_safely(pid, ^(NSString *sessionID) {
+    switch_to_session_for_pid_safely(pid, ^(const char *session_id) {
         simple_readline(ta_buf,
                         (int)len,
                         line,

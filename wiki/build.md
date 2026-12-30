@@ -9,13 +9,13 @@ updated: 2026-12-30
 
 Required before the first build: the project references the frameworks and
 Xcode refuses to build without them (there is no "lite" build any more). It
-downloads [python](python.md) and the pinned [ios_system](ios-system.md) release (ios_system, files,
-shell, text, tar, awk xcframeworks and `commandDictionary.plist`) and builds
-[ivish](ivish.md) from a pinned commit plus
-`scripts/ivish-upstream-ios_system.patch`, into `Frameworks/` and
-`Resources/commandDictionary.plist` (both git-ignored). Downloads are cached
-in `build/deps` and fetched in parallel; ivish is only rebuilt when the
-commit or the patch changes (stamp file). After changing the patch, re-run
+downloads [python](python.md) and builds [ios_system](ios-system.md)
+(ios_system, files, shell, text, tar, awk) and [ivish](ivish.md) from pinned
+commits, ivish with `scripts/ivish-upstream-ios_system.patch`, all with debug
+symbols, into `Frameworks/`; it also copies ios_system's
+`commandDictionary.plist` to `Resources/` (both git-ignored). Sources and logs
+are in `build/deps`. About 70 s; what is up to date isn't built again (stamp
+files: commit, patch, Xcode version). After changing the patch, re-run
 it, then rebuild iVim.
 
 ## Simulator

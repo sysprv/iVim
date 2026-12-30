@@ -33,23 +33,15 @@ and python were tried.
 
 ### ios_system
 
-v3.0.6 is still the newest release with binaries: v3.0.7 changes only
-`Package.swift` and has no downloads. Upstream's main branch is 268 commits
-further, with calls that could replace some of our workarounds
-(`ios_pidStatus()`, `ios_setCommandTTY()`, `ios_interruptpid()`), but it is
-unreleased and also redirects `getopt`. Wait for a release.
+Built from the main branch since, 268 commits after the last release, v3.0.6.
+It has calls that could replace some of our workarounds (`ios_pidStatus()`,
+`ios_setCommandTTY()`, `ios_interruptpid()`).
 
 Our `ios_error.h` differs from the v3.0.6 one in 43 lines. The newer header
 also redirects `getenv`, `setenv` and `signal`, so replacing it would change
 what `os_unix.c` does.
 
-Found by reading `ios_term.m`, not reproduced:
-
-- `switch_to_session_for_pid_safely()` locks on `currentSessionID`, which
-  starts as nil (no lock at all) and is replaced inside the lock. It doesn't
-  protect session switching; may be part of the concurrent-command problems
-  in [known-issues](known-issues.md).
-- `ios_term_waitpid()` spins without sleeping in a blocking wait, and tests
+Found by reading `ios_term.m`, not reproduced: `ios_term_waitpid()` spins without sleeping in a blocking wait, and tests
   `options && WNOHANG` (should be `&`).
 
 ### python
@@ -63,10 +55,13 @@ Working order set by the user (2026-12-30): integrate first, then bugs. Per
 step: change, `scripts/smoke-test.sh`, review the diff, update the wiki,
 commit locally. No pushing; ask before anything goes to the phone.
 
-- Done: steps 1 to 5 (vim 9.2.1629, python 3.15.3). Tested on the simulator
-  only; a signed release archive builds. Not on the phone or TestFlight yet.
-- Next: the bugs found by the smoke test ([known-issues](known-issues.md)),
-  starting with the terminal wipe that kills iVim.
+- Done: steps 1 to 5 (vim 9.2.1629, python 3.15.3).
+- Also done: stopping commands ([fixes](fixes.md#stopping-commands)); the
+  `ios_term.m` part of step 6, except the wait loop.
+- Also done: step 9, and `ctags` as a command.
+- The user confirmed all of it on the phone (release build, installed
+  directly, 2026-12-30). Not on TestFlight yet: everything after build 6.
+- Next: step 10; the `:sleep` bug; ivish's licence; undotree.
 
 ## Plan
 
@@ -89,3 +84,9 @@ commit locally. No pushing; ask before anything goes to the phone.
    its compiler flags don't cover iVim's code; replace the process functions
    in `os_unix.c` with our own versions in one file. The rehearsal had no
    conflicts there, and own versions would stop getting upstream's fixes.
+9. **ios_system from source**: done ([ios-system](ios-system.md)); the user's
+   call, instead of waiting for a release.
+10. **A build without warnings** (the user's wish), then warnings as errors.
+   Only pedantic kinds may be silenced. Now about 1,200: vim 1,142 (999 are
+   `-Wshorten-64-to-32`), ctags 28, iVim 23. Undeclared functions first:
+   they hide real bugs. Easier with vim as its own target (step 8).

@@ -7,10 +7,11 @@
 "
 " ~/smoke.state is rewritten all the time with "<pid>|<file>|<buffers>", so
 " that the shell script can see what vim is doing.  When ~/smoke.quit exists,
-" vim quits.
+" vim starts a terminal and quits.
 
 let s:tests = ['Startup', 'Features', 'System', 'SystemList', 'ShellError',
-      \ 'ReadShellCommand', 'Pipe', 'Job', 'Ctags', 'Terminal', 'Guifont',
+      \ 'ReadShellCommand', 'Pipe', 'Job', 'JobStop', 'Ctags', 'Terminal',
+      \ 'TerminalWipe', 'TerminalWipeBusy', 'Guifont',
       \ 'WriteFile', 'Runtime', 'Python']
 
 " errors shown while starting (E484: ..., Error detected ...)
@@ -69,17 +70,31 @@ func s:Job() abort
         \ 'call assert_equal([["from job"], 0], [g:smoke_out, g:smoke_exit])']]
 endfunc
 
+" "tail -f" waits in a system call that is hard to interrupt; the last one is
+" stopped before it has really started
+func s:JobStop() abort
+  let s:jobs = [job_start('cat'), job_start('tail -f smoke.out')]
+  return [
+        \ ['reltimefloat(reltime(s:since)) > 0.5',
+        \  'call job_stop(s:jobs[0], "kill") | call job_stop(s:jobs[1])'],
+        \ ['job_status(s:jobs[0]) == "dead" && job_status(s:jobs[1]) == "dead"',
+        \  'call add(s:jobs, job_start("cat")) | call job_stop(s:jobs[2])'],
+        \ ['job_status(s:jobs[2]) == "dead"',
+        \  'call assert_equal(["kill", "term"], [job_info(s:jobs[0]).termsig, job_info(s:jobs[2]).termsig])']]
+endfunc
+
 func s:Ctags() abort
   call writefile(['int smoke(void) { return 0; }'], 'smoke.c')
   silent ictags -f smoke.tags smoke.c
   call assert_match('\nsmoke\t', "\n" .. join(readfile('smoke.tags'), "\n"))
+  call assert_match('^smoke\t', system('ctags -f - smoke.c'))
+  call assert_match('Exuberant', system('ctags --version'))
 endfunc
 
 func s:TermText() abort
   return join(map(range(1, 10), 'term_getline(s:term, v:val)'), "\n")
 endfunc
 
-" don't wipe out a running terminal here: that kills iVim (known issue)
 func s:Terminal() abort
   let s:term = term_start('ivish', #{term_rows: 10})
   return [
@@ -88,6 +103,28 @@ func s:Terminal() abort
         \ ['s:TermText() =~ "\\nFrom-ivish"',
         \  'call term_sendkeys(s:term, "exit\r")'],
         \ ['term_getstatus(s:term) =~ "finished"', 'exe "bwipeout!" s:term']]
+endfunc
+
+" wiping out a running terminal ends its shell, and a half-typed line isn't run
+func s:TerminalWipe() abort
+  let s:term = term_start('ivish', #{term_rows: 10})
+  let s:job = term_getjob(s:term)
+  return [
+        \ ['s:TermText() =~ "^\\$"',
+        \  'call term_sendkeys(s:term, "touch smoke.half")'],
+        \ ['s:TermText() =~ "half"', 'exe "bwipeout!" s:term'],
+        \ ['job_status(s:job) == "dead"',
+        \  'call assert_equal([0, 0], [bufexists(s:term), filereadable("smoke.half")])']]
+endfunc
+
+func s:TerminalWipeBusy() abort
+  let s:term = term_start('ivish', #{term_rows: 10})
+  let s:job = term_getjob(s:term)
+  return [
+        \ ['s:TermText() =~ "^\\$"',
+        \  'call term_sendkeys(s:term, "tail -f smoke.out\r")'],
+        \ ['s:TermText() =~ "ok JobStop"', 'exe "bwipeout!" s:term'],
+        \ ['job_status(s:job) == "dead"', 'call s:System()']]
 endfunc
 
 " a size with a decimal point, and a font name that isn't the full one
@@ -189,7 +226,10 @@ endfunc
 
 func s:State(_) abort
   if filereadable($HOME .. '/smoke.quit')
-    qall!
+    call timer_stopall()
+    call term_start('ivish')
+    call timer_start(1500, {_ -> execute('qall!')})
+    return
   endif
   let l:bufs = map(getbufinfo(#{buflisted: 1}), 'fnamemodify(v:val.name, ":t")')
   call writefile([join([getpid(), expand('%:t'), join(l:bufs, ',')], '|')],

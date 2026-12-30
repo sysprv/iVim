@@ -1,5 +1,5 @@
 ---
-updated: 2026-09-27
+updated: 2026-12-30
 ---
 # ivish
 
@@ -22,6 +22,11 @@ Makes ivish build and run with upstream [ios_system](ios-system.md):
   pointer, never freed) instead of a new session per command that was
   closed afterwards: closing left no current session and ivish's exit
   crashed in ios_system's cleanup, looping at 100 % CPU.
+
+- Added: `ivish_hang_up(thread)`, and the same when the shell's input closes:
+  stops the running command and ends the shell without running a half-typed
+  line. Cancelling its thread instead leaves file handlers on closed files,
+  which crash the app.
 
 To change it: edit the checkout in `build/deps/ivish`, `git diff >
 scripts/ivish-upstream-ios_system.patch`, re-run the fetch script (it

@@ -51,6 +51,8 @@ static int selinux_enabled = -1;
 # include <ios_error.h>
 // no child processes: ios_term.m keeps the process table
 # define waitpid ios_term_waitpid
+# undef kill
+# define kill ios_term_kill
 #endif
 
 #ifdef __CYGWIN__
