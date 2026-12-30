@@ -1876,11 +1876,14 @@ term_convert_key(term_T *term, int c, int modmask, char *buf)
     if (modmask & (MOD_MASK_ALT | MOD_MASK_META))
 	mod |= VTERM_MOD_ALT;
 
-    // Ctrl-Shift-i may have the key "I" instead of "i", but for the kitty
-    // keyboard protocol should use "i".  Applies to all ascii letters.
-    if (ASCII_ISUPPER(c)
-	    && vterm_is_kitty_keyboard(vterm)
-	    && mod == (VTERM_MOD_CTRL | VTERM_MOD_SHIFT))
+    // A key with Ctrl may have the key "I" instead of "i", since that is used
+    // for mappings.  The kitty keyboard protocol should use "i", also with
+    // Shift.  With modifyOtherKeys xterm uses "i" for Ctrl-i and "I" for
+    // Ctrl-Shift-i.  Applies to all ascii letters.
+    if (ASCII_ISUPPER(c) && (mod & VTERM_MOD_CTRL)
+	    && (vterm_is_kitty_keyboard(vterm)
+		|| (vterm_is_modify_other_keys(vterm)
+						&& !(mod & VTERM_MOD_SHIFT))))
 	c = TOLOWER_ASC(c);
 
     /*
@@ -2515,19 +2518,21 @@ term_enter_job_mode(void)
 }
 
 /*
- * When "modify_other_keys" is set then vgetc() should not reduce a key with
- * modifiers into a basic key.  However, we may only find out after calling
- * vgetc().  Therefore vgetorpeek() will call check_no_reduce_keys() to update
- * "no_reduce_keys" before using it.
+ * When "modify_other_keys" or the kitty keyboard protocol is set then vgetc()
+ * should not merge the Ctrl or Alt modifier into a basic key.  However, we may
+ * only find out after calling vgetc().  Therefore vgetorpeek() will call
+ * check_no_simplify_keys() to update "no_simplify_keys" before using it.
+ * Note that "no_reduce_keys" is not used, the key is still adjusted for
+ * mappings, e.g. CTRL-e becomes CTRL-E, term_convert_key() undoes that.
  */
 typedef enum {
-    NRKS_NONE,	    // initial value
-    NRKS_CHECK,	    // modify_other_keys was off before calling vgetc()
-    NRKS_SET,	    // no_reduce_keys was incremented in term_vgetc() or
-		    // check_no_reduce_keys(), must be decremented.
-} reduce_key_state_T;
+    NSKS_NONE,	    // initial value
+    NSKS_CHECK,	    // the key protocol was off before calling vgetc()
+    NSKS_SET,	    // no_simplify_keys was incremented in term_vgetc() or
+		    // check_no_simplify_keys(), must be decremented.
+} simplify_key_state_T;
 
-static reduce_key_state_T  no_reduce_key_state = NRKS_NONE;
+static simplify_key_state_T  no_simplify_key_state = NSKS_NONE;
 
 /*
  * Return TRUE if the term is using modifyOtherKeys level 2 or the kitty
@@ -2543,10 +2548,10 @@ vterm_using_key_protocol(void)
 }
 
     void
-check_no_reduce_keys(void)
+check_no_simplify_keys(void)
 {
-    if (no_reduce_key_state != NRKS_CHECK
-	    || no_reduce_keys >= 1
+    if (no_simplify_key_state != NSKS_CHECK
+	    || no_simplify_keys >= 1
 	    || curbuf->b_term == NULL
 	    || curbuf->b_term->tl_vterm == NULL)
 	return;
@@ -2555,8 +2560,8 @@ check_no_reduce_keys(void)
     {
 	// "modify_other_keys" or kitty keyboard protocol was enabled while
 	// waiting.
-	no_reduce_key_state = NRKS_SET;
-	++no_reduce_keys;
+	no_simplify_key_state = NSKS_SET;
+	++no_simplify_keys;
     }
 }
 
@@ -2579,26 +2584,30 @@ term_vgetc(void)
 
     if (vterm_using_key_protocol())
     {
-	++no_reduce_keys;
-	no_reduce_key_state = NRKS_SET;
+	++no_simplify_keys;
+	no_simplify_key_state = NSKS_SET;
     }
     else
     {
-	no_reduce_key_state = NRKS_CHECK;
+	no_simplify_key_state = NSKS_CHECK;
     }
 
     c = vgetc();
     got_int = FALSE;
     State = save_State;
 
-    if (no_reduce_key_state == NRKS_SET)
-	--no_reduce_keys;
-    no_reduce_key_state = NRKS_NONE;
+    if (no_simplify_key_state == NSKS_SET)
+	--no_simplify_keys;
+    no_simplify_key_state = NSKS_NONE;
 
     return c;
 }
 
 static int	mouse_was_outside = FALSE;
+
+// When not NULL, send_keys_to_term() appends the bytes for the job here
+// instead of sending them.  Used by term_sendkeys() to send all keys at once.
+static garray_T *sendkeys_ga = NULL;
 
 /*
  * Send key "c" with modifiers "modmask" to terminal.
@@ -2693,9 +2702,14 @@ send_keys_to_term(term_T *term, int c, int modmask, int typed)
     // Convert the typed key to a sequence of bytes for the job.
     len = term_convert_key(term, c, modmask, msg);
     if (len > 0)
-	// TODO: if FAIL is returned, stop?
-	channel_send(term->tl_job->jv_channel, get_tty_part(term),
+    {
+	if (sendkeys_ga != NULL)
+	    ga_concat_len(sendkeys_ga, (char_u *)msg, len);
+	else
+	    // TODO: if FAIL is returned, stop?
+	    channel_send(term->tl_job->jv_channel, get_tty_part(term),
 						(char_u *)msg, (int)len, NULL);
+    }
 
     return OK;
 }
@@ -3033,6 +3047,7 @@ terminal_loop(int blocking)
     }
     position_cursor(curwin, &curbuf->b_term->tl_cursor_pos);
     may_set_cursor_props(curbuf->b_term);
+    restore_cursor = TRUE;
 
     while (blocking || vpeekc_nomap() != NUL)
     {
@@ -3049,7 +3064,6 @@ terminal_loop(int blocking)
 	    break;
 
 	update_cursor(curbuf->b_term, FALSE);
-	restore_cursor = TRUE;
 
 	raw_c = term_vgetc();
 	if (!term_use_loop_check(TRUE) || in_terminal_loop != curbuf->b_term)
@@ -5048,7 +5062,8 @@ parse_osc(int command, VTermStringFragment frag, void *user)
 
 /*
  * Called by libvterm when it cannot recognize a CSI sequence.
- * We recognize the window position report.
+ * We recognize the window position report. Also handle CSI 14 t and CSI 16 t
+ * (get terminal size in pixels, get cell size in pixels).
  */
     static int
 parse_csi(
@@ -5062,44 +5077,53 @@ parse_csi(
     term_T	*term = (term_T *)user;
     char	buf[100];
     int		len;
-    int		x = 0;
-    int		y = 0;
-    win_T	*wp;
 
-    // We recognize only CSI 13 t
-    if (command != 't' || argcount != 1 || args[0] != 13)
+    if (command != 't' || argcount != 1)
 	return 0; // not handled
 
-    // When getting the window position is not possible or it fails it results
-    // in zero/zero.
+    if (args[0] == 14)
+	len = vim_snprintf(buf, 100, "\x1b[4;%d;%dt",
+		cell_height * term->tl_rows, cell_width * term->tl_cols);
+    else if (args[0] == 16)
+	len = vim_snprintf(buf, 100, "\x1b[6;%d;%dt", cell_height, cell_width);
+    else if (args[0] == 13)
+    {
+	int	x = 0;
+	int	y = 0;
+	win_T	*wp;
+	// When getting the window position is not possible or it fails it
+	// results in zero/zero.
 #if defined(FEAT_GUI) \
 	|| (defined(HAVE_TGETENT) && defined(FEAT_TERMRESPONSE)) \
 	|| defined(MSWIN)
-    (void)ui_get_winpos(&x, &y, (varnumber_T)100);
+	(void)ui_get_winpos(&x, &y, (varnumber_T)100);
 #endif
 
-    FOR_ALL_WINDOWS(wp)
-	if (wp->w_buffer == term->tl_buffer)
-	    break;
-    if (wp != NULL)
-    {
+	FOR_ALL_WINDOWS(wp)
+	    if (wp->w_buffer == term->tl_buffer)
+		break;
+	if (wp != NULL)
+	{
 #ifdef FEAT_GUI
-	if (gui.in_use)
-	{
-	    x += wp->w_wincol * gui.char_width;
-	    y += W_WINROW(wp) * gui.char_height;
-	}
-	else
+	    if (gui.in_use)
+	    {
+		x += wp->w_wincol * gui.char_width;
+		y += W_WINROW(wp) * gui.char_height;
+	    }
+	    else
 #endif
-	{
-	    // We roughly estimate the position of the terminal window inside
-	    // the Vim window by assuming a 10 x 7 character cell.
-	    x += wp->w_wincol * 7;
-	    y += W_WINROW(wp) * 10;
+	    {
+		// We roughly estimate the position of the terminal window
+		// inside the Vim window by assuming a 10 x 7 character cell.
+		x += wp->w_wincol * 7;
+		y += W_WINROW(wp) * 10;
+	    }
 	}
-    }
 
-    len = vim_snprintf(buf, 100, "\x1b[3;%d;%dt", x, y);
+	len = vim_snprintf(buf, 100, "\x1b[3;%d;%dt", x, y);
+    }
+    else
+	return 0;
     channel_send(term->tl_job->jv_channel, get_tty_part(term),
 						     (char_u *)buf, len, NULL);
     return 1;
@@ -5280,6 +5304,16 @@ term_update_colors_all(void)
 		&term->tl_default_color.fg,
 		&term->tl_default_color.bg);
     }
+}
+
+    void
+term_update_cell_size(void)
+{
+    term_T *term;
+
+    FOR_ALL_TERMS(term)
+	if (term_job_running_not_none(term))
+	    term_report_winsize(term, term->tl_rows, term->tl_cols);
 }
 
 /*
@@ -6870,6 +6904,18 @@ f_term_scrape(typval_T *argvars, typval_T *rettv)
 }
 
 /*
+ * Send the bytes collected in "gap" to the job of "term" and empty "gap".
+ */
+    static void
+sendkeys_flush(term_T *term, garray_T *gap)
+{
+    if (gap->ga_len > 0 && term->tl_job != NULL)
+	channel_send(term->tl_job->jv_channel, get_tty_part(term),
+				 (char_u *)gap->ga_data, gap->ga_len, NULL);
+    gap->ga_len = 0;
+}
+
+/*
  * "term_sendkeys(buf, keys)" function
  */
     void
@@ -6878,6 +6924,8 @@ f_term_sendkeys(typval_T *argvars, typval_T *rettv UNUSED)
     buf_T	*buf;
     char_u	*msg;
     term_T	*term;
+    garray_T	ga;
+    garray_T	*save_ga;
 
     if (in_vim9script()
 	    && (check_for_buffer_arg(argvars, 0) == FAIL
@@ -6895,6 +6943,13 @@ f_term_sendkeys(typval_T *argvars, typval_T *rettv UNUSED)
     if (term->tl_vterm == NULL)
 	return;
 
+    // Collect the bytes for all keys and send them with one write, so that
+    // the job gets them together, like when they are typed quickly.
+    // Otherwise, depending on scheduling, the job may already handle the
+    // first keys before the others arrive.
+    ga_init2(&ga, 1, 100);
+    save_ga = sendkeys_ga;
+    sendkeys_ga = &ga;
     while (*msg != NUL)
     {
 	int c;
@@ -6909,8 +6964,21 @@ f_term_sendkeys(typval_T *argvars, typval_T *rettv UNUSED)
 	    c = PTR2CHAR(msg);
 	    msg += MB_CPTR2LEN(msg);
 	}
-	send_keys_to_term(term, c, 0, FALSE);
+	if (is_mouse_key(c) || c == K_COMMAND || c == K_SCRIPT_COMMAND)
+	{
+	    // Mouse keys and commands are not sent as bytes from here, send
+	    // what was collected so far first to keep the order.
+	    sendkeys_flush(term, &ga);
+	    sendkeys_ga = NULL;
+	    send_keys_to_term(term, c, 0, FALSE);
+	    sendkeys_ga = &ga;
+	}
+	else
+	    send_keys_to_term(term, c, 0, FALSE);
     }
+    sendkeys_ga = save_ga;
+    sendkeys_flush(term, &ga);
+    ga_clear(&ga);
 }
 
 #if defined(FEAT_GUI) || defined(FEAT_TERMGUICOLORS)
@@ -7321,6 +7389,9 @@ conpty_term_and_job_init(
     HANDLE	    i_ours = NULL;
     HANDLE	    o_ours = NULL;
     char	    *errmsg = NULL;
+    char_u	    *oldval = NULL;
+    int		    must_free = FALSE;
+    BOOL	    created = FALSE;
 
     ga_init2(&ga_cmd, sizeof(char*), 20);
     ga_init2(&ga_env, sizeof(char*), 20);
@@ -7426,11 +7497,15 @@ conpty_term_and_job_init(
     if (opt->jo_set & JO_IN_BUF)
 	job->jv_in_buf = buflist_findnr(opt->jo_io_buf[PART_IN]);
 
-    if (!CreateProcessW(NULL, cmd_wchar_copy, NULL, NULL, FALSE,
+    // Do not execute anything from the current directory.
+    oldval = mch_disable_cwd_exe_search(&must_free);
+    created = CreateProcessW(NULL, cmd_wchar_copy, NULL, NULL, FALSE,
 	    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
 	    | CREATE_SUSPENDED | CREATE_DEFAULT_ERROR_MODE,
 	    env_wchar, cwd_wchar,
-	    &term->tl_siex.StartupInfo, &proc_info))
+	    &term->tl_siex.StartupInfo, &proc_info);
+    mch_restore_cwd_exe_search(oldval, must_free);
+    if (!created)
     {
 	errmsg = GetWin32Error();
 	goto failed;

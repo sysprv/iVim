@@ -59,11 +59,13 @@
 		71D0EC8AB6A076DC5B117914 /* help.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECE70797E6F76E21163F /* help.c */; };
 		71D0EC7F79CD7A8ED9DBC9A5 /* highlight.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC10ECAC24ECB2C100B7 /* highlight.c */; };
 		71D0EC03D70B1079468A6F28 /* if_cscope.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECD3223C987861C8D03B /* if_cscope.c */; };
+		71D0EC724509613B84ACABAA /* image.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECF01054E4BC0E78FED2 /* image.c */; };
+		71D0ECE3DDFB2F1542A1276E /* image_kitty.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECE13BDB492D33A1B61D /* image_kitty.c */; };
+		71D0EC68B65781BD5CF9A570 /* image_sixel.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECC53424B33447F6F330 /* image_sixel.c */; };
 		71D0EC57795E1BD87DEBD638 /* indent.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC992F43CF66985A4216 /* indent.c */; };
 		71D0EC73033091CED4E31062 /* insexpand.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC299A855A43917B6CBE /* insexpand.c */; };
 		71D0EC52C79CA5361CDC6FEB /* job.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECA6757557A7AFC7E1D4 /* job.c */; };
 		71D0EC0D42C5D353AF997374 /* json.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECBF5AF470436AD603A0 /* json.c */; };
-		71D0ECA10EE51A5177534C4C /* kitty.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC5EDDEACAA252CBE476 /* kitty.c */; };
 		71D0EC3FFC9A93A49F9AED2A /* encoding.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC7797942EFC7F465403 /* encoding.c */; };
 		71D0EC5549110B6179223801 /* keyboard.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECDE0D2C79F0C12C8230 /* keyboard.c */; };
 		71D0EC4292BE34304E891746 /* mouse.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC6D383FC6A2715FD2BA /* mouse.c */; };
@@ -108,7 +110,6 @@
 		71D0EC75662BFFEED1EADD63 /* session.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECFF9D6605C549C69176 /* session.c */; };
 		71D0EC4B3F41BC7E9D90E0F7 /* sha256.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC69B1D63CEA6CED6804 /* sha256.c */; };
 		71D0EC3D81FBF4FF205E2274 /* sign.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC5D6790D950D593EE37 /* sign.c */; };
-		71D0EC0170D5C9BF24E71FD1 /* sixel.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC66CE6FCFA43A111F17 /* sixel.c */; };
 		71D0ECC05BD38F08A7989E25 /* socketserver.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC5EC10D615B9BFE4FB9 /* socketserver.c */; };
 		71D0EC229699F1AF4CD0D0FC /* sound.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0ECC2E7225AD90BB3DD28 /* sound.c */; };
 		71D0EC64EFA62C2010BD1C85 /* spell.c in Sources */ = {isa = PBXBuildFile; fileRef = 71D0EC3092F14F417CF34FE3 /* spell.c */; };
@@ -385,11 +386,13 @@
 		71D0ECE70797E6F76E21163F /* help.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = help.c; path = vim/src/help.c; sourceTree = SOURCE_ROOT; };
 		71D0EC10ECAC24ECB2C100B7 /* highlight.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = highlight.c; path = vim/src/highlight.c; sourceTree = SOURCE_ROOT; };
 		71D0ECD3223C987861C8D03B /* if_cscope.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = if_cscope.c; path = vim/src/if_cscope.c; sourceTree = SOURCE_ROOT; };
+		71D0ECF01054E4BC0E78FED2 /* image.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = image.c; path = vim/src/image.c; sourceTree = SOURCE_ROOT; };
+		71D0ECE13BDB492D33A1B61D /* image_kitty.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = image_kitty.c; path = vim/src/image_kitty.c; sourceTree = SOURCE_ROOT; };
+		71D0ECC53424B33447F6F330 /* image_sixel.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = image_sixel.c; path = vim/src/image_sixel.c; sourceTree = SOURCE_ROOT; };
 		71D0EC992F43CF66985A4216 /* indent.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = indent.c; path = vim/src/indent.c; sourceTree = SOURCE_ROOT; };
 		71D0EC299A855A43917B6CBE /* insexpand.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = insexpand.c; path = vim/src/insexpand.c; sourceTree = SOURCE_ROOT; };
 		71D0ECA6757557A7AFC7E1D4 /* job.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = job.c; path = vim/src/job.c; sourceTree = SOURCE_ROOT; };
 		71D0ECBF5AF470436AD603A0 /* json.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = json.c; path = vim/src/json.c; sourceTree = SOURCE_ROOT; };
-		71D0EC5EDDEACAA252CBE476 /* kitty.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = kitty.c; path = vim/src/kitty.c; sourceTree = SOURCE_ROOT; };
 		71D0EC7797942EFC7F465403 /* encoding.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = encoding.c; path = vim/src/libvterm/src/encoding.c; sourceTree = SOURCE_ROOT; };
 		71D0ECDE0D2C79F0C12C8230 /* keyboard.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = keyboard.c; path = vim/src/libvterm/src/keyboard.c; sourceTree = SOURCE_ROOT; };
 		71D0EC6D383FC6A2715FD2BA /* mouse.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = mouse.c; path = vim/src/libvterm/src/mouse.c; sourceTree = SOURCE_ROOT; };
@@ -434,7 +437,6 @@
 		71D0ECFF9D6605C549C69176 /* session.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = session.c; path = vim/src/session.c; sourceTree = SOURCE_ROOT; };
 		71D0EC69B1D63CEA6CED6804 /* sha256.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sha256.c; path = vim/src/sha256.c; sourceTree = SOURCE_ROOT; };
 		71D0EC5D6790D950D593EE37 /* sign.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sign.c; path = vim/src/sign.c; sourceTree = SOURCE_ROOT; };
-		71D0EC66CE6FCFA43A111F17 /* sixel.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sixel.c; path = vim/src/sixel.c; sourceTree = SOURCE_ROOT; };
 		71D0EC5EC10D615B9BFE4FB9 /* socketserver.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = socketserver.c; path = vim/src/socketserver.c; sourceTree = SOURCE_ROOT; };
 		71D0ECC2E7225AD90BB3DD28 /* sound.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sound.c; path = vim/src/sound.c; sourceTree = SOURCE_ROOT; };
 		71D0EC3092F14F417CF34FE3 /* spell.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = spell.c; path = vim/src/spell.c; sourceTree = SOURCE_ROOT; };
@@ -753,11 +755,13 @@
 				71D0ECE70797E6F76E21163F /* help.c */,
 				71D0EC10ECAC24ECB2C100B7 /* highlight.c */,
 				71D0ECD3223C987861C8D03B /* if_cscope.c */,
+				71D0ECF01054E4BC0E78FED2 /* image.c */,
+				71D0ECE13BDB492D33A1B61D /* image_kitty.c */,
+				71D0ECC53424B33447F6F330 /* image_sixel.c */,
 				71D0EC992F43CF66985A4216 /* indent.c */,
 				71D0EC299A855A43917B6CBE /* insexpand.c */,
 				71D0ECA6757557A7AFC7E1D4 /* job.c */,
 				71D0ECBF5AF470436AD603A0 /* json.c */,
-				71D0EC5EDDEACAA252CBE476 /* kitty.c */,
 				71D0EC7797942EFC7F465403 /* encoding.c */,
 				71D0ECDE0D2C79F0C12C8230 /* keyboard.c */,
 				71D0EC6D383FC6A2715FD2BA /* mouse.c */,
@@ -802,7 +806,6 @@
 				71D0ECFF9D6605C549C69176 /* session.c */,
 				71D0EC69B1D63CEA6CED6804 /* sha256.c */,
 				71D0EC5D6790D950D593EE37 /* sign.c */,
-				71D0EC66CE6FCFA43A111F17 /* sixel.c */,
 				71D0EC5EC10D615B9BFE4FB9 /* socketserver.c */,
 				71D0ECC2E7225AD90BB3DD28 /* sound.c */,
 				71D0EC3092F14F417CF34FE3 /* spell.c */,
@@ -1481,11 +1484,13 @@
 				71D0EC8AB6A076DC5B117914 /* help.c in Sources */,
 				71D0EC7F79CD7A8ED9DBC9A5 /* highlight.c in Sources */,
 				71D0EC03D70B1079468A6F28 /* if_cscope.c in Sources */,
+				71D0EC724509613B84ACABAA /* image.c in Sources */,
+				71D0ECE3DDFB2F1542A1276E /* image_kitty.c in Sources */,
+				71D0EC68B65781BD5CF9A570 /* image_sixel.c in Sources */,
 				71D0EC57795E1BD87DEBD638 /* indent.c in Sources */,
 				71D0EC73033091CED4E31062 /* insexpand.c in Sources */,
 				71D0EC52C79CA5361CDC6FEB /* job.c in Sources */,
 				71D0EC0D42C5D353AF997374 /* json.c in Sources */,
-				71D0ECA10EE51A5177534C4C /* kitty.c in Sources */,
 				71D0EC3FFC9A93A49F9AED2A /* encoding.c in Sources */,
 				71D0EC5549110B6179223801 /* keyboard.c in Sources */,
 				71D0EC4292BE34304E891746 /* mouse.c in Sources */,
@@ -1530,7 +1535,6 @@
 				71D0EC75662BFFEED1EADD63 /* session.c in Sources */,
 				71D0EC4B3F41BC7E9D90E0F7 /* sha256.c in Sources */,
 				71D0EC3D81FBF4FF205E2274 /* sign.c in Sources */,
-				71D0EC0170D5C9BF24E71FD1 /* sixel.c in Sources */,
 				71D0ECC05BD38F08A7989E25 /* socketserver.c in Sources */,
 				71D0EC229699F1AF4CD0D0FC /* sound.c in Sources */,
 				71D0EC64EFA62C2010BD1C85 /* spell.c in Sources */,

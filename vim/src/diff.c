@@ -943,13 +943,6 @@ diff_write(buf_T *buf, diffin_T *din, linenr_T start, linenr_T end)
     if (din->din_fname == NULL)
 	return diff_write_buffer(buf, din, start, end);
 
-    // Writing the diff buffers may trigger changes in the window structure
-    // via aucmd_prepbuf()/aucmd_restbuf() commands.
-    // This may cause recursively calling winframe_remove() which is not safe and causes
-    // use after free, so let's stop it here.
-    if (frames_locked())
-	return FAIL;
-
     if (end < 0)
 	end = buf->b_ml.ml_line_count;
 
@@ -1195,6 +1188,14 @@ ex_diffupdate(exarg_T *eap)	// "eap" can be NULL
     if (diff_busy)
     {
 	diff_need_update = TRUE;
+	return;
+    }
+
+    // Updating may run autocommands and 'diffexpr', which is not safe while
+    // a window is being removed.  Keep the diff invalid and update later.
+    if (frames_locked())
+    {
+	curtab->tp_diff_invalid = TRUE;
 	return;
     }
 
@@ -3465,18 +3466,24 @@ diff_refine_inline_word_highlight(diff_T *dp_orig, garray_T *linemap, int idx1,
 
 	while (dp != NULL && dp->df_next != NULL)
 	{
+	    // Index of the last line of this block and of the first line of the
+	    // next one.  When this block is empty, which happens for inserted
+	    // lines, it has no last line and "idx_entry1" is negative.
+	    linenr_T	idx_entry1 = dp->df_lnum[idx1] + dp->df_count[idx1] - 2;
+	    linenr_T	idx_entry2 = dp->df_next->df_lnum[idx1] - 1;
+
 	    // Only merge blocks on the same line
-	    if (dp->df_lnum[idx1] + dp->df_count[idx1] - 1 >= linemap[idx1]. ga_len
-		    || dp->df_next->df_lnum[idx1] - 1 >= linemap[idx1]. ga_len)
+	    if (idx_entry1 < 0 || idx_entry1 >= linemap[idx1].ga_len
+		    || idx_entry2 < 0 || idx_entry2 >= linemap[idx1].ga_len)
 	    {
 		dp = dp->df_next;
 		continue;
 	    }
 
 	    linemap_entry_T *entry1 =
-		&((linemap_entry_T *)linemap[idx1].ga_data)[dp->df_lnum[idx1] + dp->df_count[idx1] - 2];
+		&((linemap_entry_T *)linemap[idx1].ga_data)[idx_entry1];
 	    linemap_entry_T *entry2 =
-		&((linemap_entry_T *)linemap[idx1].ga_data)[dp->df_next->df_lnum[idx1] - 1];
+		&((linemap_entry_T *)linemap[idx1].ga_data)[idx_entry2];
 
 	    // Skip if blocks are on different lines
 	    if (entry1->lineoff != entry2->lineoff)
@@ -4007,6 +4014,8 @@ diff_find_change(
     int added = FALSE;
     if (num_changes == 1 && change_idx == dp->df_changes.ga_len)
     {
+	char_u	*line = ml_get_buf(wp->w_buffer, lnum, FALSE);
+
 	added = TRUE;
 	for (int i = 0; i < DB_COUNT; i++)
 	{
@@ -4021,6 +4030,11 @@ diff_find_change(
 		break;
 	    }
 	}
+	// Text appended to a line is not an added line.  Leading white space
+	// may not be a token when ignoring white space.
+	if (added && diffline->changes->dc_start_lnum_off[idx] == off
+		&& diffline->changes->dc_start[idx] > skipwhite(line) - line)
+	    added = FALSE;
     }
     return added;
 }
@@ -4032,7 +4046,7 @@ diff_find_change(
  * Return FALSE if there are no diff blocks at all in this window.
  */
     int
-diff_infold(win_T *wp, linenr_T lnum)
+diff_infold(win_T *wp, tabpage_T *tp, linenr_T lnum)
 {
     int		i;
     int		idx = -1;
@@ -4043,11 +4057,14 @@ diff_infold(win_T *wp, linenr_T lnum)
     if (!wp->w_p_diff)
 	return FALSE;
 
+    if (tp == NULL)
+	tp = curtab;
+
     for (i = 0; i < DB_COUNT; ++i)
     {
-	if (curtab->tp_diffbuf[i] == wp->w_buffer)
+	if (tp->tp_diffbuf[i] == wp->w_buffer)
 	    idx = i;
-	else if (curtab->tp_diffbuf[i] != NULL)
+	else if (tp->tp_diffbuf[i] != NULL)
 	    other = TRUE;
     }
 
@@ -4055,17 +4072,17 @@ diff_infold(win_T *wp, linenr_T lnum)
     if (idx == -1 || !other)
 	return FALSE;
 
-    if (curtab->tp_diff_invalid)
+    if (tp == curtab && tp->tp_diff_invalid)
 	ex_diffupdate(NULL);		// update after a big change
 
     // Return if there are no diff blocks.  All lines will be folded.
-    if (curtab->tp_first_diff == NULL)
+    if (tp->tp_first_diff == NULL)
 	return TRUE;
 
     // Resume from the scan finger to avoid restarting at the first block.
     diff_T	*le = NULL;		// last block with df_lnum[idx] <= lnum
     int		result = TRUE;
-    for (dp = diff_scan_start(curtab, idx, lnum); dp != NULL; dp = dp->df_next)
+    for (dp = diff_scan_start(tp, idx, lnum); dp != NULL; dp = dp->df_next)
     {
 	if (dp->df_lnum[idx] <= lnum)
 	    le = dp;
@@ -4079,7 +4096,7 @@ diff_infold(win_T *wp, linenr_T lnum)
 	    break;
 	}
     }
-    diff_scan_remember(curtab, idx, lnum, le);
+    diff_scan_remember(tp, idx, lnum, le);
     return result;
 }
 # endif

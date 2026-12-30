@@ -676,11 +676,27 @@ luaV_totypval(lua_State *L, int pos, typval_T *tv)
 
 	    lua_pushvalue(L, pos);
 	    state = ALLOC_CLEAR_ONE(luaV_CFuncState);
+	    if (state == NULL)
+	    {
+		lua_pop(L, 1);
+		tv->v_type = VAR_NUMBER;
+		tv->vval.v_number = 0;
+		status = FAIL;
+		break;
+	    }
 	    state->lua_funcref = luaL_ref(L, LUA_REGISTRYINDEX);
 	    state->L = L;
 	    state->lua_tableref = LUA_NOREF;
 	    name = register_cfunc(&luaV_call_lua_func,
 					      &luaV_call_lua_func_free, state);
+	    if (name == NULL)
+	    {
+		luaV_call_lua_func_free(state);
+		tv->v_type = VAR_NUMBER;
+		tv->vval.v_number = 0;
+		status = FAIL;
+		break;
+	    }
 	    tv->v_type = VAR_FUNC;
 	    tv->vval.v_string = vim_strsave(name);
 	    break;
@@ -696,18 +712,31 @@ luaV_totypval(lua_State *L, int pos, typval_T *tv)
 		lua_getfield(L, -1, LUA___CALL);
 		if (lua_isfunction(L, -1))
 		{
-		    char_u *name;
+		    char_u *name = NULL;
 		    int lua_funcref = luaL_ref(L, LUA_REGISTRYINDEX);
 		    luaV_CFuncState *state = ALLOC_CLEAR_ONE(luaV_CFuncState);
 
-		    state->lua_funcref = lua_funcref;
-		    state->L = L;
-		    state->lua_tableref = lua_tableref;
-		    name = register_cfunc(&luaV_call_lua_func,
+		    if (state == NULL)
+		    {
+			luaL_unref(L, LUA_REGISTRYINDEX, lua_funcref);
+			luaL_unref(L, LUA_REGISTRYINDEX, lua_tableref);
+		    }
+		    else
+		    {
+			state->lua_funcref = lua_funcref;
+			state->L = L;
+			state->lua_tableref = lua_tableref;
+			name = register_cfunc(&luaV_call_lua_func,
 					      &luaV_call_lua_func_free, state);
-		    tv->v_type = VAR_FUNC;
-		    tv->vval.v_string = vim_strsave(name);
-		    break;
+			if (name == NULL)
+			    luaV_call_lua_func_free(state);
+		    }
+		    if (name != NULL)
+		    {
+			tv->v_type = VAR_FUNC;
+			tv->vval.v_string = vim_strsave(name);
+			break;
+		    }
 		}
 	    }
 	    tv->v_type = VAR_NUMBER;
@@ -1090,18 +1119,24 @@ luaV_dict_len(lua_State *L)
 luaV_dict_iter(lua_State *L UNUSED)
 {
 # ifdef FEAT_EVAL
-    hashitem_T *hi = (hashitem_T *) lua_touserdata(L, lua_upvalueindex(1));
-    int n = lua_tointeger(L, lua_upvalueindex(2));
+    dict_T *d = luaV_unbox(L, luaV_Dict, lua_upvalueindex(1));
+    hashitem_T *hi = (hashitem_T *) lua_touserdata(L, lua_upvalueindex(2));
+    int n = lua_tointeger(L, lua_upvalueindex(3));
+    int changed = lua_tointeger(L, lua_upvalueindex(4));
     dictitem_T *di;
     if (n <= 0) return 0;
+    // When an item was added or removed the hashtab may have been
+    // reallocated, "hi" cannot be used.
+    if (d->dv_hashtab.ht_changed != changed)
+	luaL_error(L, "dict changed during iteration");
     while (HASHITEM_EMPTY(hi)) hi++;
     di = dict_lookup(hi);
     lua_pushstring(L, (char *) hi->hi_key);
     luaV_pushtypval(L, &di->di_tv);
     lua_pushlightuserdata(L, (void *) (hi + 1));
-    lua_replace(L, lua_upvalueindex(1));
-    lua_pushinteger(L, n - 1);
     lua_replace(L, lua_upvalueindex(2));
+    lua_pushinteger(L, n - 1);
+    lua_replace(L, lua_upvalueindex(3));
     return 2;
 # else
     return 0;
@@ -1113,9 +1148,11 @@ luaV_dict_call(lua_State *L)
 {
     dict_T *d = luaV_unbox(L, luaV_Dict, 1);
     hashtab_T *ht = &d->dv_hashtab;
+    lua_pushvalue(L, 1); // the dict, keeps it alive while iterating
     lua_pushlightuserdata(L, (void *) ht->ht_array);
     lua_pushinteger(L, ht->ht_used); // # remaining items
-    lua_pushcclosure(L, luaV_dict_iter, 2);
+    lua_pushinteger(L, ht->ht_changed);
+    lua_pushcclosure(L, luaV_dict_iter, 4);
     return 1;
 }
 
@@ -1152,6 +1189,9 @@ luaV_dict_newindex(lua_State *L)
     typval_T tv;
 
     if (d->dv_lock)
+	luaL_error(L, "dict is locked");
+    // While ":let" lists the variables items cannot be removed
+    if (lua_isnil(L, 3) && (d->dv_hashtab.ht_flags & HTFLAGS_FROZEN))
 	luaL_error(L, "dict is locked");
     if (key == NULL)
 	return 0;
@@ -1246,9 +1286,12 @@ luaV_blob_index(lua_State *L)
     blob_T *b = luaV_unbox(L, luaV_Blob, 1);
     if (lua_isnumber(L, 2))
     {
-	int idx = luaL_checkinteger(L, 2);
-	if (idx < blob_len(b))
-	    lua_pushnumber(L, (lua_Number) blob_get(b, idx));
+	lua_Integer idx = luaL_checkinteger(L, 2);
+	if (idx < 0)
+	    // Negative index is relative to the end.
+	    idx += blob_len(b);
+	if (idx >= 0 && idx < blob_len(b))
+	    lua_pushnumber(L, (lua_Number) blob_get(b, (int)idx));
 	else
 	    lua_pushnil(L);
     }
@@ -1279,11 +1322,15 @@ luaV_blob_newindex(lua_State *L)
 	return 0;
 
     long len = blob_len(b);
-    int idx = luaL_checkinteger(L, 2);
+    lua_Integer idx = luaL_checkinteger(L, 2);
     int val = luaL_checkinteger(L, 3);
-    if (idx < len || (idx == len && ga_grow(&b->bv_ga, 1) == OK))
+    if (idx < 0)
+	// Negative index is relative to the end.
+	idx += len;
+    if ((idx >= 0 && idx < len)
+	    || (idx == len && ga_grow(&b->bv_ga, 1) == OK))
     {
-	blob_set(b, idx, (char_u) val);
+	blob_set(b, (int)idx, (char_u) val);
 	if (idx == len)
 	    ++b->bv_ga.ga_len;
     }

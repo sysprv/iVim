@@ -437,12 +437,6 @@
 #ifndef FEAT_XFONTSET
 # if defined(HAVE_X11) && !defined(FEAT_GUI_GTK)
 #  define FEAT_XFONTSET
-# else
-// #  define FEAT_XFONTSET
-# endif
-#else
-# if defined(USE_GTK4)
-#  undef FEAT_XFONTSET
 # endif
 #endif
 
@@ -815,7 +809,7 @@
  * +X11			Unix only.  Include code for xterm title saving and X
  *			clipboard.  Only works if HAVE_X11 is also defined.
  */
-#if (defined(FEAT_NORMAL) || defined(FEAT_GUI_MOTIF)) && !defined(USE_GTK4)
+#if (defined(FEAT_NORMAL) || defined(FEAT_GUI_MOTIF))
 # define WANT_X11
 #endif
 
@@ -920,8 +914,7 @@
 
 #if defined(FEAT_NORMAL) \
 	&& (defined(UNIX) || defined(VMS)) \
-	&& defined(WANT_X11) && defined(HAVE_X11) \
-	&& !defined(USE_GTK4)
+	&& defined(WANT_X11) && defined(HAVE_X11)
 # define FEAT_XCLIPBOARD
 # ifndef FEAT_CLIPBOARD
 #  define FEAT_CLIPBOARD
@@ -1035,14 +1028,6 @@
 #endif
 
 /*
- * +ARP			Amiga only. Use arp.library, DOS 2.0 is not required.
- */
-#if defined(AMIGA) && !defined(NO_ARP) && !defined(__amigaos4__) \
-	&& !defined(__MORPHOS__) && !defined(__AROS__)
-# define FEAT_ARP
-#endif
-
-/*
  * +ole			Win32 OLE automation: Use Makefile.ovc.
  */
 
@@ -1100,41 +1085,33 @@
 # define FEAT_PROP_POPUP
 #endif
 
+
 /*
- * +image		RGB image rendering inside popup windows.
- * +image_sixel		terminal backend: emit DEC sixel DCS sequences.
- * +image_kitty		terminal backend: emit kitty graphics protocol APC
- *			sequences.  Selected at runtime when the host
- *			terminal advertises kitty graphics support and
- *			falls back to sixel otherwise.
- * +image_gdi		Windows GUI backend: BitBlt a cached DIB section onto
- *			the GUI canvas.
- * +image_cairo		Cairo GUI backend: composite a cairo_image_surface_t
- *			onto gui.surface; covers GTK2/3/4 today.
- *
- * The parent FEAT_IMAGE flag enables the popup "image" attribute and the
- * shared RGB plumbing; at least one backend has to be enabled to actually
- * paint anything.
+ * +image	    Render images in the terminal and GUI
+ * +image_popup	    Render images in popup windows
  */
-#if defined(FEAT_HUGE) && defined(FEAT_PROP_POPUP)
-# define FEAT_IMAGE
+#if defined(FEAT_HUGE) && defined(FEAT_PROP_POPUP) && defined(HAVE_PIXMAN)
+# define ALLOW_IMAGE
 #endif
 
-#if defined(FEAT_IMAGE) && !defined(ALWAYS_USE_GUI)
+#if defined(ALLOW_IMAGE) && !defined(ALWAYS_USE_GUI)
 # define FEAT_IMAGE_SIXEL
 # define FEAT_IMAGE_KITTY
 #endif
 
-#if defined(FEAT_IMAGE) && defined(FEAT_GUI_MSWIN)
-# define FEAT_IMAGE_GDI
+#if defined(ALLOW_IMAGE) && ((defined(FEAT_GUI_GTK) \
+	    && (defined(USE_GTK4) || defined(USE_GTK3))) || defined(FEAT_GUI_MSWIN))
+# define FEAT_IMAGE_GUI
 #endif
 
-#if defined(FEAT_IMAGE) && defined(FEAT_GUI_GTK)
-# ifdef USE_GTK4
-#  define FEAT_IMAGE_GDK
-# else
-#  define FEAT_IMAGE_CAIRO
-# endif
+#if defined(FEAT_IMAGE_SIXEL) || defined(FEAT_IMAGE_KITTY) \
+    || defined(FEAT_IMAGE_GUI)
+# define FEAT_IMAGE_POPUP
+# define FEAT_IMAGE
+#endif
+
+#ifdef ALLOW_IMAGE
+# undef ALLOW_IMAGE
 #endif
 
 /*

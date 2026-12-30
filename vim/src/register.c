@@ -36,7 +36,7 @@ static int	yank_copy_line(struct block_def *bd, long y_idx, int exclude_trailing
 #ifdef HAVE_CLIPMETHOD
 static void	copy_yank_reg(yankreg_T *reg);
 #endif
-static void	dis_msg(char_u *p, int skip_esc);
+static void	dis_msg(char_u *p);
 
 #if defined(FEAT_VIMINFO)
     yankreg_T *
@@ -1542,8 +1542,9 @@ op_yank(oparg_T *oap, int deleting, int mess)
 	    curbuf->b_op_start.col = 0;
 	    curbuf->b_op_end.col = MAXCOL;
 	}
-	if (yanktype != MLINE && !oap->inclusive)
-	    // Exclude the end position.
+	// Exclude the end position.  For a block "oap->end" is already the
+	// last column.
+	if (yanktype != MLINE && !oap->block_mode && !oap->inclusive)
 	    decl(&curbuf->b_op_end);
     }
 
@@ -2629,7 +2630,6 @@ ex_display(exarg_T *eap)
     char_u	*arg = eap->arg;
     int		clen;
     int		type;
-    string_T	insert;
 
     silence_w23_w24_msg++;
     if (arg != NULL && *arg == NUL)
@@ -2733,13 +2733,15 @@ ex_display(exarg_T *eap)
     }
 
     // display last inserted text
-    insert = get_last_insert();
-    if ((p = insert.string) != NULL
-		  && (arg == NULL || vim_strchr(arg, '.') != NULL) && !got_int
-						      && !message_filtered(p))
+    if ((arg == NULL || vim_strchr(arg, '.') != NULL) && !got_int)
     {
-	msg_puts("\n  c  \".   ");
-	dis_msg(p, TRUE);
+	p = get_last_insert_save();
+	if (p != NULL && !message_filtered(p))
+	{
+	    msg_puts("\n  c  \".   ");
+	    dis_msg(p);
+	}
+	vim_free(p);
     }
 
     // display last command line
@@ -2747,7 +2749,7 @@ ex_display(exarg_T *eap)
 			       && !got_int && !message_filtered(last_cmdline))
     {
 	msg_puts("\n  c  \":   ");
-	dis_msg(last_cmdline, FALSE);
+	dis_msg(last_cmdline);
     }
 
     // display current file name
@@ -2756,7 +2758,7 @@ ex_display(exarg_T *eap)
 					&& !message_filtered(curbuf->b_fname))
     {
 	msg_puts("\n  c  \"%   ");
-	dis_msg(curbuf->b_fname, FALSE);
+	dis_msg(curbuf->b_fname);
     }
 
     // display alternate file name
@@ -2769,7 +2771,7 @@ ex_display(exarg_T *eap)
 						  && !message_filtered(fname))
 	{
 	    msg_puts("\n  c  \"#   ");
-	    dis_msg(fname, FALSE);
+	    dis_msg(fname);
 	}
     }
 
@@ -2779,7 +2781,7 @@ ex_display(exarg_T *eap)
 				      && !message_filtered(last_search_pat()))
     {
 	msg_puts("\n  c  \"/   ");
-	dis_msg(last_search_pat(), FALSE);
+	dis_msg(last_search_pat());
     }
 
 #ifdef FEAT_EVAL
@@ -2788,7 +2790,7 @@ ex_display(exarg_T *eap)
 				  && !got_int && !message_filtered(expr_line))
     {
 	msg_puts("\n  c  \"=   ");
-	dis_msg(expr_line, FALSE);
+	dis_msg(expr_line);
     }
 #endif
 
@@ -2803,17 +2805,13 @@ ex_display(exarg_T *eap)
  * truncate at end of screen line
  */
     static void
-dis_msg(
-    char_u	*p,
-    int		skip_esc)	    // if TRUE, ignore trailing ESC
+dis_msg(char_u *p)
 {
     int		n;
     int		l;
 
     n = (int)Columns - 6;
-    while (*p != NUL
-	    && !(*p == ESC && skip_esc && *(p + 1) == NUL)
-	    && (n -= ptr2cells(p)) >= 0)
+    while (*p != NUL && (n -= ptr2cells(p)) >= 0)
     {
 	if (has_mbyte && (l = (*mb_ptr2len)(p)) > 1)
 	{
@@ -3300,7 +3298,7 @@ str_to_reg(
 	    pp[lnum].string = vim_strnsave(*ss, pp[lnum].length);
 	    if (type == MBLOCK)
 	    {
-		int charlen = mb_string2cells(*ss, -1);
+		int charlen = vim_strsize(*ss);
 
 		if (charlen > maxlen)
 		    maxlen = charlen;
@@ -3318,7 +3316,12 @@ str_to_reg(
 		if (str[i] == '\n')
 		    break;
 		if (type == MBLOCK)
-		    charlen += mb_ptr2cells_len(str + i, len - i);
+		{
+		    if (str[i] >= 0x80)
+			charlen += mb_ptr2cells_len(str + i, len - i);
+		    else
+			charlen += byte2cells(str[i]);
+		}
 
 		if (str[i] == NUL)
 		    i++; // registers can have NUL chars

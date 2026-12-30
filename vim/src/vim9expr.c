@@ -85,8 +85,13 @@ compile_tuple_member(
 	if (typep->type_decl->tt_type == VAR_TUPLE)
 	    typep->type_decl = &t_tuple_any;
 
+	// Except for a variadic tuple with one item type, the number of items
+	// in the slice and their types are not known.
+	if (!((typep->type_curr->tt_flags & TTFLAG_VARARGS)
+				    && typep->type_curr->tt_argcount == 1))
+	    typep->type_curr = &t_tuple_any;
 	// a copy is made, the composite is no longer "const"
-	if (typep->type_curr->tt_flags & TTFLAG_CONST)
+	else if (typep->type_curr->tt_flags & TTFLAG_CONST)
 	{
 	    type_T *type = copy_type(typep->type_curr, cctx->ctx_type_list);
 
@@ -122,7 +127,7 @@ compile_tuple_member(
 			typep->type_decl = typep->type_decl->tt_args[0];
 		}
 		else
-		    typep->type_curr = &t_any;
+		    typep->type_decl = &t_any;
 	    }
 	    else
 		typep->type_decl = typep->type_curr;
@@ -416,7 +421,7 @@ compile_class_object_index(cctx_T *cctx, char_u **arg, type_T *type)
 	name_end = parse_generic_func_type_args(name, len, name_end,
 							&gfatab, cctx);
 	if (name_end == NULL)
-	    return FAIL;
+	    goto done;
     }
 
     if (*name_end == '(')
@@ -865,6 +870,84 @@ compiling_a_class_method(cctx_T *cctx)
 }
 
 /*
+ * Generate a closure for the nested generic function "ufunc" with the type
+ * arguments in "gfatab".  The function is compiled in the context of the
+ * function where it is defined, which is "outer_depth" levels up from the
+ * function being compiled: zero when it is defined in the current function,
+ * non-zero when used in a closure or in a recursive call.
+ */
+    static int
+compile_nested_generic_func(
+    cctx_T		*cctx,
+    ufunc_T		*ufunc,
+    gfargs_tab_T	*gfatab,
+    int			outer_depth)
+{
+    ufunc_T	*fp = generic_func_get(ufunc, gfatab);
+    cctx_T	*outer_cctx = cctx;
+    int		isn_idx;
+
+    if (fp == NULL)
+	return FAIL;
+
+    for (int depth = 0; depth < outer_depth; ++depth)
+    {
+	if (outer_cctx->ctx_outer == NULL)
+	{
+	    siemsg("generic function %s outer context missing", ufunc->uf_name);
+	    return FAIL;
+	}
+	outer_cctx = outer_cctx->ctx_outer;
+    }
+
+    // copy over the block scope IDs before compiling
+    if (fp->uf_block_ids == NULL && ufunc->uf_block_depth > 0)
+    {
+	fp->uf_block_ids = ALLOC_MULT(int, ufunc->uf_block_depth);
+	if (fp->uf_block_ids != NULL)
+	{
+	    mch_memmove(fp->uf_block_ids, ufunc->uf_block_ids,
+					    sizeof(int) * ufunc->uf_block_depth);
+	    fp->uf_block_depth = ufunc->uf_block_depth;
+	}
+    }
+
+    compiletype_T compile_type = get_compile_type(fp);
+    if (func_needs_compiling(fp, compile_type)
+	    && compile_def_function(fp, TRUE, compile_type, outer_cctx) == FAIL)
+	return FAIL;
+
+    if (generate_FUNCREF(cctx, fp, NULL, FALSE, 0, &isn_idx) == FAIL)
+	return FAIL;
+    if (cctx->ctx_skip == SKIP_YES)
+	return OK;
+
+    // The function is owned by the generic function, the reference is
+    // dropped when the instruction is deleted.  It may be a recursive call
+    // in the function itself.
+    func_ptr_ref(fp);
+
+    if (outer_depth > 0)
+    {
+	// The closure uses the context of the function where the generic
+	// function is defined, not the current function.
+	isn_T		*isn = ((isn_T *)cctx->ctx_instr.ga_data) + isn_idx;
+	funcref_extra_T *extra = isn->isn_arg.funcref.fr_extra;
+
+	if (extra == NULL)
+	{
+	    extra = ALLOC_CLEAR_ONE(funcref_extra_T);
+	    if (extra == NULL)
+		return FAIL;
+	    isn->isn_arg.funcref.fr_extra = extra;
+	}
+	extra->fre_outer_depth = outer_depth;
+    }
+
+    return OK;
+}
+
+/*
  * Compile a variable name into a load instruction.
  * "end" points to just after the name.
  * "is_expr" is TRUE when evaluating an expression, might be a funcref.
@@ -885,6 +968,7 @@ compile_load(
     int		res = FAIL;
     int		prev_called_emsg = called_emsg;
     gfargs_tab_T gfatab;
+    char_u	*lt = NULL;
 
     generic_func_args_table_init(&gfatab);
 
@@ -893,8 +977,13 @@ compile_load(
 	// generic function call
 	if (parse_generic_func_type_args(*arg, namelen,
 			*arg + namelen, &gfatab, cctx) == NULL)
+	{
+	    generic_func_args_table_clear(&gfatab);
 	    return FAIL;
-	*(*arg + namelen) = NUL;
+	}
+	// Temporarily terminate the name, the line may be compiled again.
+	lt = *arg + namelen;
+	*lt = NUL;
     }
 
     if (*(*arg + 1) == ':')
@@ -1019,7 +1108,15 @@ compile_load(
 	    {
 		type = lvar.lv_type;
 		idx = lvar.lv_idx;
-		if (lvar.lv_from_outer != 0)
+		if (lvar.lv_ufunc != NULL && IS_GENERIC_FUNC(lvar.lv_ufunc)
+			&& gfatab.gfat_args.ga_len > 0)
+		{
+		    // The function with the types is compiled in the context
+		    // of the function where it is defined.
+		    res = compile_nested_generic_func(cctx, lvar.lv_ufunc,
+					    &gfatab, lvar.lv_from_outer);
+		}
+		else if (lvar.lv_from_outer != 0)
 		{
 		    gen_load_outer = lvar.lv_from_outer;
 		    outer_loop_depth = lvar.lv_loop_depth;
@@ -1086,6 +1183,8 @@ compile_load(
     *arg = end;
 
 theend:
+    if (lt != NULL)
+	*lt = '<';
     if (res == FAIL && error && called_emsg == prev_called_emsg)
 	semsg(_(e_variable_not_found_str), name);
     vim_free(name);
@@ -1286,6 +1385,7 @@ compile_call(
     char_u	namebuf[MAX_FUNC_NAME_LEN];
     char_u	fname_buf[FLEN_FIXED + 1];
     char_u	*tofree = NULL;
+    char_u	*gname = NULL;
     ufunc_T	*ufunc = NULL;
     int		res = FAIL;
     int		is_autoload;
@@ -1382,10 +1482,16 @@ compile_call(
 
     if (*(*arg + varlen) == '<')
     {
+	char_u	*start = *arg;
+
 	// generic function
 	*arg = parse_generic_func_type_args(*arg, varlen, *arg + varlen,
 								&gfatab, cctx);
 	if (*arg == NULL)
+	    goto theend;
+	// the name with the type arguments, used for a nested function
+	gname = vim_strnsave(start, *arg - start);
+	if (gname == NULL)
 	    goto theend;
 	++*arg;			// skip '('
     }
@@ -1520,9 +1626,9 @@ compile_call(
     // If the name is a variable, load it and use PCALL.
     // Not for g:Func(), we don't know if it is a variable or not.
     // Not for some#Func(), it will be loaded later.
-    p = namebuf;
+    p = ufunc == NULL && gname != NULL ? gname : namebuf;
     if (!has_g_namespace && !is_autoload
-	    && compile_load(&p, varlen, namebuf + varlen, cctx, FALSE, FALSE) == OK)
+	    && compile_load(&p, varlen, p + varlen, cctx, FALSE, FALSE) == OK)
     {
 	type_T	    *s_type = get_type_on_stack(cctx, 0);
 
@@ -1547,6 +1653,7 @@ compile_call(
 theend:
     generic_func_args_table_clear(&gfatab);
     vim_free(tofree);
+    vim_free(gname);
     return res;
 }
 
@@ -1767,10 +1874,12 @@ restore_cmdline_arg(evalarg_T *evalarg, char_u **arg, cctx_T *cctx)
 /*
  * Parse a lambda: "(arg, arg) => expr"
  * "*arg" points to the '('.
+ * When "ppconst" is not NULL the constants in it are generated before the
+ * lambda, which goes on top of them on the stack.
  * Returns OK/FAIL when a lambda is recognized, NOTDONE if it's not a lambda.
  */
     int
-compile_lambda(char_u **arg, cctx_T *cctx)
+compile_lambda(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 {
     int		r;
     typval_T	rettv;
@@ -1787,6 +1896,13 @@ compile_lambda(char_u **arg, cctx_T *cctx)
     {
 	clear_evalarg(&evalarg, NULL);
 	return r;
+    }
+
+    if (ppconst != NULL && generate_ppconst(cctx, ppconst) == FAIL)
+    {
+	clear_tv(&rettv);
+	clear_evalarg(&evalarg, NULL);
+	return FAIL;
     }
 
     // "rettv" will now be a partial referencing the function.
@@ -1946,10 +2062,14 @@ compile_dict(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 
 	    // {[expr]: value} uses an evaluated key.
 	    *arg = skipwhite(*arg + 1);
-	    if (compile_expr0(arg, cctx) == FAIL)
+	    if (compile_expr0_ext(arg, cctx, &is_const) == FAIL)
 		goto failret;
+	    // Only when the key is a constant the last instruction pushes
+	    // it, e.g. for "c ? 1 : 2" it only pushes the second value.
 	    isn = ((isn_T *)instr->ga_data) + instr->ga_len - 1;
-	    if (isn->isn_type == ISN_PUSHNR)
+	    if (!is_const)
+		isn = NULL;
+	    if (isn != NULL && isn->isn_type == ISN_PUSHNR)
 	    {
 		char buf[NUMBUFLEN];
 
@@ -1958,7 +2078,7 @@ compile_dict(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 		isn->isn_type = ISN_PUSHS;
 		isn->isn_arg.string = vim_strsave((char_u *)buf);
 	    }
-	    if (isn->isn_type == ISN_PUSHS)
+	    if (isn != NULL && isn->isn_type == ISN_PUSHS)
 		key = isn->isn_arg.string;
 	    else if (may_generate_2STRING(-1, TOSTRING_NONE, cctx) == FAIL)
 		goto failret;
@@ -2407,20 +2527,6 @@ bool_on_stack(cctx_T *cctx)
 }
 
 /*
- * With ":source ++dryrun", after an error in an expression: put a value of
- * "type" in its place and skip the rest of the line, so that compiling can
- * go on.  Returns FAIL when not in a dry run.
- */
-    int
-recover_expr(char_u **arg, type_T *type, cctx_T *cctx)
-{
-    if (!source_dryrun)
-	return FAIL;
-    *arg += STRLEN(*arg);
-    return push_type_stack(cctx, type);
-}
-
-/*
  * Give the "white on both sides" error, taking the operator from "p[len]".
  */
     void
@@ -2490,15 +2596,34 @@ compile_leader(cctx_T *cctx, int numeric_only, char_u *start, char_u **end)
     static int
 compile_parenthesis(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 {
-    int	    ret;
-    char_u  *p = *arg + 1;
+    int		ret = FAIL;
+    static int	recurse = 0;
+    char_u	*p = *arg + 1;
+
+    // Limit recursion to 1000 levels.  At least at 10000 we run out of stack
+    // and crash.  With MSVC the stack is smaller.
+    if (recurse ==
+#ifdef _MSC_VER
+		    300
+#else
+		    1000
+#endif
+		    )
+    {
+	semsg(_(e_expression_too_recursive_str), *arg);
+	return ret;
+    }
+    ++recurse;
 
     if (may_get_next_line_error(p, arg, cctx) == FAIL)
-	return FAIL;
+	goto done;
 
     if (**arg == ')')
+    {
 	// empty tuple
-	return compile_tuple(arg, cctx, ppconst, FALSE);
+	ret = compile_tuple(arg, cctx, ppconst, FALSE);
+	goto done;
+    }
 
     if (ppconst->pp_used <= PPSIZE - 10)
     {
@@ -2508,27 +2633,39 @@ compile_parenthesis(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
     {
 	// Not enough space in ppconst, flush constants.
 	if (generate_ppconst(cctx, ppconst) == FAIL)
-	    return FAIL;
+	    goto done;
 	ret = compile_expr0(arg, cctx);
     }
     if (may_get_next_line_error(*arg, arg, cctx) == FAIL)
-	return FAIL;
+    {
+	ret = FAIL;
+	goto done;
+    }
     if (ret == OK && **arg == ',')
     {
 	// tuple
 	int is_const = ppconst->pp_used > 0 || ppconst->pp_is_const;
 	if (generate_ppconst(cctx, ppconst) == FAIL)
-	    return FAIL;
-	return compile_tuple(arg, cctx, ppconst, is_const);
+	{
+	    ret = FAIL;
+	    goto done;
+	}
+	ret = compile_tuple(arg, cctx, ppconst, is_const);
+	goto done;
     }
 
     if (**arg == ')')
 	++*arg;
     else if (ret == OK)
     {
-	emsg(_(e_missing_closing_paren));
+	// Show where the expression stopped.  It is not at the end of the
+	// line, may_get_next_line_error() went to the next line or failed.
+	semsg(_(e_missing_closing_paren_str), *arg);
 	ret = FAIL;
     }
+
+done:
+    --recurse;
     return ret;
 }
 
@@ -2597,7 +2734,8 @@ compile_subscript(
 	    if (keeping_dict)
 	    {
 		keeping_dict = FALSE;
-		if (generate_instr(cctx, ISN_CLEARDICT) == NULL)
+		if (cctx->ctx_skip != SKIP_YES
+			&& generate_instr(cctx, ISN_CLEARDICT) == NULL)
 		    return FAIL;
 	    }
 	}
@@ -2779,7 +2917,8 @@ compile_subscript(
 	    if (keeping_dict)
 	    {
 		keeping_dict = FALSE;
-		if (generate_instr(cctx, ISN_CLEARDICT) == NULL)
+		if (cctx->ctx_skip != SKIP_YES
+			&& generate_instr(cctx, ISN_CLEARDICT) == NULL)
 		    return FAIL;
 	    }
 	}
@@ -2853,7 +2992,8 @@ compile_subscript(
 	    if (keeping_dict)
 	    {
 		keeping_dict = FALSE;
-		if (generate_instr(cctx, ISN_CLEARDICT) == NULL)
+		if (cctx->ctx_skip != SKIP_YES
+			&& generate_instr(cctx, ISN_CLEARDICT) == NULL)
 		    return FAIL;
 	    }
 	    if (cctx->ctx_skip != SKIP_YES
@@ -2898,7 +3038,8 @@ compile_subscript(
 		    semsg(_(e_syntax_error_at_str), *arg);
 		    return FAIL;
 		}
-		if (keeping_dict && generate_instr(cctx, ISN_CLEARDICT) == NULL)
+		if (keeping_dict && cctx->ctx_skip != SKIP_YES
+			&& generate_instr(cctx, ISN_CLEARDICT) == NULL)
 		    return FAIL;
 		if (generate_STRINGMEMBER(cctx, *arg, p - *arg) == FAIL)
 		    return FAIL;
@@ -3120,7 +3261,7 @@ compile_expr9(
 	 * funcref: (arg, arg) => { statement }
 	 */
 	case '(':   // if compile_lambda returns NOTDONE then it must be (expr)
-		    ret = compile_lambda(arg, cctx);
+		    ret = compile_lambda(arg, cctx, ppconst);
 		    if (ret == NOTDONE)
 			ret = compile_parenthesis(arg, cctx, ppconst);
 		    break;
@@ -3400,20 +3541,17 @@ compile_expr6(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 		tv1->vval.v_number = tv1->vval.v_number - tv2->vval.v_number;
 	    else
 	    {
-		// concatenate constant strings
+		// concatenate constant strings, either may be null_string
 		char_u *s1 = tv1->vval.v_string;
 		char_u *s2 = tv2->vval.v_string;
-		size_t len1 = STRLEN(s1);
+		char_u *p = concat_str(s1, s2);
 
-		tv1->vval.v_string = alloc(len1 + STRLEN(s2) + 1);
-		if (tv1->vval.v_string == NULL)
+		if (p == NULL)
 		{
-		    vim_free(s1);
 		    clear_ppconst(ppconst);
 		    return FAIL;
 		}
-		mch_memmove(tv1->vval.v_string, s1, len1);
-		STRCPY(tv1->vval.v_string + len1, s2);
+		tv1->vval.v_string = p;
 		vim_free(s1);
 		vim_free(s2);
 	    }
@@ -3490,7 +3628,7 @@ compile_expr5(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 	{
 	    type_T	*t = get_type_on_stack(cctx, 0);
 
-	    if (need_type(t, &t_number, 0, 0, 0, cctx, FALSE, FALSE) == FAIL)
+	    if (need_type(t, &t_number, 0, -1, 0, cctx, FALSE, FALSE) == FAIL)
 	    {
 		emsg(_(e_bitshift_ops_must_be_number));
 		return FAIL;
@@ -3546,7 +3684,7 @@ compile_expr5(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 	else
 	{
 	    if (need_type(get_type_on_stack(cctx, 0), &t_number, 0,
-					     0, 0, cctx, FALSE, FALSE) == FAIL)
+					    -1, 0, cctx, FALSE, FALSE) == FAIL)
 	    {
 		emsg(_(e_bitshift_ops_must_be_number));
 		return FAIL;
@@ -3641,6 +3779,14 @@ compile_expr4(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 
 	if (compile_expr5(arg, cctx, ppconst) == FAIL)
 	    return FAIL;
+
+	// Another comparison operator cannot follow: "a < b < c".
+	p = may_peek_next_line(cctx, *arg, &next);
+	if (get_compare_type(p, &len, &type_is) != EXPR_UNKNOWN)
+	{
+	    semsg(_(e_comparison_operators_cannot_be_chained_str), p);
+	    return FAIL;
+	}
 
 	if (ppconst->pp_used == ppconst_used + 2)
 	{
@@ -3901,6 +4047,22 @@ compile_expr2(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 }
 
 /*
+ * Return TRUE if "type" is "object<any>", possibly as the member type of a
+ * List or a Dict.
+ */
+    static int
+type_has_object_any(type_T *type)
+{
+    if (type == NULL)
+	return FALSE;
+    if (type->tt_type == VAR_OBJECT)
+	return type->tt_class == NULL;
+    if (type->tt_type == VAR_LIST || type->tt_type == VAR_DICT)
+	return type_has_object_any(type->tt_member);
+    return FALSE;
+}
+
+/*
  * Toplevel expression: expr2 ? expr1a : expr1b
  * Produces instructions:
  *	EVAL expr2		Push result of "expr2"
@@ -3917,8 +4079,8 @@ compile_expr2(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
  *      EVAL expr1
  * end:
  */
-    int
-compile_expr1(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
+    static int
+compile_expr1_inner(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 {
     char_u	*p;
     int		ppconst_used = ppconst->pp_used;
@@ -4067,6 +4229,7 @@ compile_expr1(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 	if (!has_const_expr)
 	{
 	    type_T	**typep;
+	    type_T	*type2;
 
 	    generate_ppconst(cctx, ppconst);
 	    ppconst->pp_is_const = FALSE;
@@ -4074,7 +4237,16 @@ compile_expr1(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 	    // If the types differ, the result has a more generic type.
 	    typep = &((((type2_T *)stack->ga_data)
 					      + stack->ga_len - 1)->type_curr);
-	    common_type(type1, *typep, typep, cctx->ctx_type_list);
+	    type2 = *typep;
+	    common_type(type1, type2, typep, cctx->ctx_type_list);
+
+	    // The common type of objects of different classes is "object<any>",
+	    // which would match any object type without checking the value.
+	    // Use "any" so that the value is checked at runtime.
+	    if (type_has_object_any(*typep)
+		    && (!equal_type(type1, *typep, 0)
+					      || !equal_type(type2, *typep, 0)))
+		*typep = &t_any;
 
 	    // jump here from JUMP_ALWAYS or JUMP_AND_KEEP_IF_TRUE
 	    isn = ((isn_T *)instr->ga_data) + end_idx;
@@ -4084,6 +4256,35 @@ compile_expr1(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
 	cctx->ctx_skip = save_skip;
     }
     return OK;
+}
+
+/*
+ * Compile an "expr1", see compile_expr1_inner().  Every nested expression
+ * passes here, limit the recursion like compile_parenthesis() does.
+ */
+    int
+compile_expr1(char_u **arg, cctx_T *cctx, ppconst_T *ppconst)
+{
+    static int	recurse = 0;
+    int		ret;
+
+    // At least at 10000 we run out of stack and crash.  On MS-Windows the
+    // stack is smaller (1 Mbyte with MSVC, 2 Mbyte with MinGW).
+    if (recurse ==
+#ifdef MSWIN
+		    300
+#else
+		    1000
+#endif
+		    )
+    {
+	semsg(_(e_expression_too_recursive_str), *arg);
+	return FAIL;
+    }
+    ++recurse;
+    ret = compile_expr1_inner(arg, cctx, ppconst);
+    --recurse;
+    return ret;
 }
 
 /*

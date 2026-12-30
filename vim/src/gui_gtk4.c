@@ -250,6 +250,7 @@ static void tabline_enter_cb(GtkEventController *controller, double x, double y,
 static void on_select_tab(GtkNotebook *notebook, gpointer *page, gint idx, gpointer data);
 static void on_tab_reordered(GtkNotebook *notebook, gpointer *page, gint idx, gpointer data);
 static VimMenu *create_tabline_popup_menu(void);
+static void tabline_add_css(void);
 static void tabline_menu_press_event(GtkGestureClick *gesture, int n_press, double x, double y, GtkWidget *popover);
 #endif
 static void mainwin_destroy_cb(GObject *object, gpointer data);
@@ -259,9 +260,6 @@ static void mainwin_fullscreened_cb(GObject *obj, GParamSpec *pspec, gpointer us
 static void set_form_size(int width, int height);
 static void drawarea_realize_cb(GtkWidget *widget, gpointer data);
 static void drawarea_unrealize_cb(GtkWidget *widget, gpointer data);
-#if defined(FEAT_IMAGE)
-static void scale_factor_cb(GdkSurface *surface, GParamSpec *pspec, void *udata);
-#endif
 static void clipboard_changed_cb(GdkClipboard *clipboard, gpointer user_data);
 #ifdef FEAT_MENU
 static void show_menubar_popover(void);
@@ -562,6 +560,8 @@ gui_mch_init(void)
     gtk_notebook_set_show_border(GTK_NOTEBOOK(gui.tabline), FALSE);
     gtk_notebook_set_show_tabs(GTK_NOTEBOOK(gui.tabline), TRUE);
     gtk_notebook_set_scrollable(GTK_NOTEBOOK(gui.tabline), TRUE);
+    gtk_widget_add_css_class(gui.tabline, "vim-tabline");
+    tabline_add_css();
     gtk_widget_set_visible(gui.tabline, FALSE);
     gtk_box_append(GTK_BOX(vbox), gui.tabline);
 
@@ -757,10 +757,10 @@ gui_mch_open(void)
     }
     else
     {
-	// Use 80x24 as the default GUI size, unless geometry was specified.
-	if (Columns > 80)
+	// Use 80x24 as the default GUI size, unless the user set the options.
+	if (Columns > 80 && !option_was_set((char_u *)"columns"))
 	    Columns = 80;
-	if (Rows > 24)
+	if (Rows > 24 && !option_was_set((char_u *)"lines"))
 	    Rows = 24;
     }
 
@@ -804,8 +804,8 @@ gui_mch_open(void)
 
     gtk_window_present(GTK_WINDOW(gui.mainwin));
 
-    // Undo the 80x24 clamp above, gui_init() asks for this size next.  Drain
-    // the pending allocation before that, or gui_resize_shell() overwrites it.
+    // Drain the pending allocation before gui_init() asks for this size next,
+    // or gui_resize_shell() overwrites it.
     gui_mch_update();
 
     // Make sure the drawing area gets keyboard focus.
@@ -885,6 +885,49 @@ gui_mch_set_fullscreen(int flag)
 	gtk_window_unfullscreen(GTK_WINDOW(gui.mainwin));
 }
 
+/*
+ * Add a gesture to "popover" that calls "pressed_cb" when a mouse button is
+ * pressed.  That callback must use gui_gtk_claim_window_press().
+ */
+    void
+gui_gtk_popover_add_press(GtkWidget *popover, GCallback pressed_cb)
+{
+    GtkEventController *controller;
+
+    controller = GTK_EVENT_CONTROLLER(gtk_gesture_click_new());
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(controller), 0);
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    g_signal_connect_object(controller, "pressed", pressed_cb, popover,
+							    G_CONNECT_DEFAULT);
+    gtk_widget_add_controller(popover, controller);
+}
+
+/*
+ * A mouse button was pressed while "popover" is open.  Return TRUE if the
+ * press is in the window, then the popover must be closed.
+ *
+ * Normally GTK closes a popover for a press in the window and this is not
+ * reached for it.  But when a popover inside this one was closed, like a
+ * submenu or the list of a combo row, GTK does not do that any more and it
+ * sends the press to this popover instead of the window.
+ */
+    int
+gui_gtk_claim_window_press(GtkGesture *gesture, GtkWidget *popover)
+{
+    GdkEvent	*event = gtk_event_controller_get_current_event(
+						GTK_EVENT_CONTROLLER(gesture));
+    GtkRoot	*root = gtk_widget_get_root(popover);
+
+    if (event == NULL || root == NULL || gdk_event_get_surface(event)
+				!= gtk_native_get_surface(GTK_NATIVE(root)))
+	return FALSE;
+
+    // Like when GTK closes the popover, the press is not used for anything
+    // else.
+    gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_CLAIMED);
+    return TRUE;
+}
+
     static void
 mainwin_fullscreened_cb(GObject *obj,
 	GParamSpec *pspec UNUSED, gpointer user_data UNUSED)
@@ -954,25 +997,18 @@ gui_gtk_init_decor_height(void)
     static void
 set_form_size(int width, int height)
 {
-    // Nothing to do when the form widget already has this size: no allocation
-    // would follow and the size request below would never be dropped.
-    if (gtk_widget_get_width(gui.formwin) == width
-	    && gtk_widget_get_height(gui.formwin) == height)
-	return;
-
-    // Remember the size the form widget is supposed to get. An allocation
-    // that arrives before the compositor has answered this request still has
-    // the previous size and must not be used.
-    gui.pending_form_w = width;
-    gui.pending_form_h = height;
-    gui.pending_form_skip = 1;
-
     // GtkWindow default size also includes client side decorations, so must
     // include it also.  It also keeps the natural width of the toolbar from
     // deciding the width.
     gtk_window_set_default_size(GTK_WINDOW(gui.mainwin),
 	    width + get_menu_tool_width(),
 	    height + get_menu_tool_height() + gui.decor_height);
+
+    // Nothing to do when the form widget already has this size: no allocation
+    // would follow and the size request below would never be dropped.
+    if (gtk_widget_get_width(gui.formwin) == width
+	    && gtk_widget_get_height(gui.formwin) == height)
+	return;
 
     // The window drops a request made while it is being presented, and
     // "gui.decor_height" is not known before that.  A size request on the form
@@ -1538,139 +1574,6 @@ gui_mch_clear_all(void)
 	gtk_widget_queue_draw(gui.drawarea);
 }
 
-#ifdef FEAT_IMAGE_GDK
-    void
-gui_gtk4_remove_image(win_T *wp)
-{
-    vim_draw_area_remove_image(VIM_DRAW_AREA(gui.drawarea), wp->w_id);
-}
-
-    void
-gui_mch_free_popup_image(win_T *wp)
-{
-    if (wp->w_popup_image_texture != NULL)
-	g_clear_object(&wp->w_popup_image_texture);
-}
-
-/*
- * If "wp->w_popup_image_texture" is NULL or "force" is TRUE, then create the
- * cached GdkTexture object.
- */
-    static void
-maybe_set_image_texture(win_T *wp, gboolean force)
-{
-    GdkMemoryFormat fmt;
-    size_t	    stride;
-    GdkTexture	    *texture;
-    GBytes	    *bytes;
-    size_t	    size;
-
-    if (!force && wp->w_popup_image_texture != NULL)
-	return;
-
-    if (wp->w_popup_image_alpha)
-    {
-	fmt = GDK_MEMORY_A8R8G8B8;
-	size = wp->w_popup_image_w * wp->w_popup_image_h * 4;
-	stride = wp->w_popup_image_w * 4;
-    }
-    else
-    {
-	fmt = GDK_MEMORY_R8G8B8;
-	size = wp->w_popup_image_w * wp->w_popup_image_h * 3;
-	stride = wp->w_popup_image_w * 3;
-    }
-
-    bytes = g_bytes_new(wp->w_popup_image_data, size);
-    texture = gdk_memory_texture_new(wp->w_popup_image_w,
-	    wp->w_popup_image_h, fmt, bytes, stride);
-    g_bytes_unref(bytes);
-
-    if (wp->w_popup_image_texture != NULL)
-	g_object_unref(wp->w_popup_image_texture);
-    wp->w_popup_image_texture = texture;
-}
-
-    bool
-gui_mch_update_popup_image_pixels(win_T *wp)
-{
-    if (wp->w_popup_image_texture == NULL || wp->w_popup_image_data == NULL)
-	return false;
-    maybe_set_image_texture(wp, TRUE);
-    return true;
-}
-
-    void
-gui_mch_draw_popup_image(
-	win_T	*wp,
-	int	 row,
-	int	 col,
-	int	 src_x,
-	int	 src_y,
-	int	 draw_w,
-	int	 draw_h,
-	int	 part)
-{
-    if (wp->w_popup_image_data == NULL
-	    || wp->w_popup_image_w <= 0 || wp->w_popup_image_h <= 0
-	    || draw_w <= 0 || draw_h <= 0)
-	return;
-
-    maybe_set_image_texture(wp, FALSE);
-    if (gui.drawarea != NULL)
-    {
-	vim_draw_area_add_image(VIM_DRAW_AREA(gui.drawarea),
-		wp->w_popup_image_texture, row, col, src_x, src_y,
-		draw_w, draw_h, wp->w_zindex, wp->w_id, part);
-
-	gtk_widget_queue_draw(gui.drawarea);
-    }
-}
-#endif
-
-#ifdef FEAT_IMAGE_CAIRO
-    void
-gui_mch_free_popup_image(win_T *wp)
-{
-    cairo_popup_image_free(wp);
-}
-
-    bool
-gui_mch_update_popup_image_pixels(win_T *wp)
-{
-    return cairo_popup_image_update(wp);
-}
-
-    void
-gui_mch_draw_popup_image(
-	win_T	*wp,
-	int	 row,
-	int	 col,
-	int	 src_x,
-	int	 src_y,
-	int	 draw_w,
-	int	 draw_h,
-	int	 part UNUSED)
-{
-    int x, y;
-
-    if (wp->w_popup_image_data == NULL
-	    || wp->w_popup_image_w <= 0 || wp->w_popup_image_h <= 0
-	    || draw_w <= 0 || draw_h <= 0
-	    || gui.surface == NULL
-	    )
-	return;
-
-    x = FILL_X(col);
-    y = FILL_Y(row);
-    cairo_popup_image_paint(wp, gui.surface, x, y,
-					    src_x, src_y, draw_w, draw_h);
-
-    if (gui.drawarea != NULL)
-	gtk_widget_queue_draw(gui.drawarea);
-}
-#endif // FEAT_IMAGE_CAIRO
-
     void
 gui_mch_delete_lines(int row, int num_lines)
 {
@@ -1884,6 +1787,15 @@ key_release_event(GtkEventControllerKey *controller UNUSED,
 	guint keyval UNUSED, guint keycode UNUSED,
 	GdkModifierType state UNUSED, gpointer data UNUSED)
 {
+#ifdef FEAT_XIM
+    if (xic != NULL)
+    {
+	GdkEvent *event = gtk_event_controller_get_current_event(
+		GTK_EVENT_CONTROLLER(controller));
+	if (event != NULL)
+	    gtk_im_context_filter_keypress(xic, event);
+    }
+#endif
 }
 
 static int mouse_timed_out = TRUE;
@@ -2186,6 +2098,17 @@ focus_out_event(GtkEventControllerFocus *controller UNUSED,
     }
 }
 
+#if defined(FEAT_IMAGE)
+    static void
+scale_factor_cb(GdkSurface  *surface,
+	GParamSpec	    *pspec UNUSED,
+	void		    *udata UNUSED)
+{
+    gui.scale = gdk_surface_get_scale(surface);
+    redraw_all_later(UPD_VALID);
+}
+#endif
+
     static void
 drawarea_realize_cb(GtkWidget *widget UNUSED, gpointer data UNUSED)
 {
@@ -2193,12 +2116,11 @@ drawarea_realize_cb(GtkWidget *widget UNUSED, gpointer data UNUSED)
     // Use GdkSurface, as that handles fractional scale values.
     GdkSurface *surface = gtk_native_get_surface(
 	    gtk_widget_get_native(gui.drawarea));
-    double old = gui.scale;
 
     gui.scale = gdk_surface_get_scale(surface);
-    popup_update_scale(old);
     g_signal_connect(G_OBJECT(surface), "notify::scale",
 	    G_CALLBACK(scale_factor_cb), NULL);
+    redraw_all_later(UPD_VALID);
 #endif
     gui_mch_new_colors();
 }
@@ -2210,19 +2132,6 @@ drawarea_unrealize_cb(GtkWidget *widget UNUSED, gpointer data UNUSED)
     im_shutdown();
 #endif
 }
-
-#if defined(FEAT_IMAGE)
-    static void
-scale_factor_cb(GdkSurface  *surface,
-	GParamSpec	    *pspec UNUSED,
-	void		    *udata UNUSED)
-{
-    double old = gui.scale;
-
-    gui.scale = gdk_surface_get_scale(surface);
-    popup_update_scale(old);
-}
-#endif
 
 typedef enum
 {
@@ -2311,7 +2220,7 @@ read_data_input_cb(
 
     if (r == -1)
     {
-	// Error occured
+	// Error occurred
 	DropReadData *drd = (DropReadData *)rd;
 
 	if (rd->type == READ_DATA_DROP_DATA)
@@ -3018,6 +2927,83 @@ tabline_enter_cb(
     tabpage_hover = 0;
 }
 
+/*
+ * CSS for the tab pages line: flat rounded tabs, the current tab with a light
+ * background.  Only applies to the notebook with the "vim-tabline" CSS class.
+ */
+    static void
+tabline_add_css(void)
+{
+    GtkCssProvider  *provider;
+    static const char *css =
+	"notebook.vim-tabline > header {"
+	"  background: none; border: none; padding: 6px 1px; }"
+	"notebook.vim-tabline > header > tabs { margin: 0; }"
+	"notebook.vim-tabline > header > tabs > tab {"
+	"  min-height: 26px; padding: 4px; margin: 0 2px;"
+	"  border: none; border-radius: 9px; outline: none;"
+	"  box-shadow: none; background: none;"
+	"  transition: background 150ms ease-in-out; }"
+	"notebook.vim-tabline > header > tabs > tab:hover {"
+	"  background-color: alpha(currentColor, 0.07); }"
+	"notebook.vim-tabline > header > tabs > tab:checked {"
+	"  background-color: alpha(currentColor, 0.10); }"
+	"notebook.vim-tabline > header > tabs > tab:checked:hover {"
+	"  background-color: alpha(currentColor, 0.13); }"
+	"notebook.vim-tabline > header > tabs > tab:active {"
+	"  background-color: alpha(currentColor, 0.16); }"
+	// Separator between tabs, not before the first tab and not next to the
+	// current or hovered tab.
+	"notebook.vim-tabline > header > tabs > tab {"
+	"  background-image: linear-gradient(alpha(currentColor, 0.15),"
+	"    alpha(currentColor, 0.15));"
+	"  background-size: 1px 50%; background-position: left center;"
+	"  background-repeat: no-repeat; }"
+	"notebook.vim-tabline > header > tabs > arrow + tab,"
+	"notebook.vim-tabline > header > tabs > tab:first-child,"
+	"notebook.vim-tabline > header > tabs > tab:checked,"
+	"notebook.vim-tabline > header > tabs > tab:hover,"
+	"notebook.vim-tabline > header > tabs > tab:checked + tab,"
+	"notebook.vim-tabline > header > tabs > tab:hover + tab {"
+	"  background-image: none; }"
+	"notebook.vim-tabline.single-tab > header > tabs > tab {"
+	"  background: none; }"
+	"notebook.vim-tabline > header > tabs > tab button {"
+	"  padding: 0; margin: 0; min-width: 24px; min-height: 24px;"
+	"  border-radius: 99px; transition: opacity 150ms ease-in-out; }"
+	"notebook.vim-tabline > header > tabs > tab:not(:checked):not(:hover)"
+	"  button { opacity: 0; }"
+	// The last tab page cannot be closed.
+	"notebook.vim-tabline.single-tab > header > tabs > tab button {"
+	"  opacity: 0; }"
+	"notebook.vim-tabline > header > tabs > tab .vim-tab-spacer {"
+	"  min-width: 24px; }";
+
+    provider = gtk_css_provider_new();
+# if GTK_CHECK_VERSION(4, 12, 0)
+    gtk_css_provider_load_from_string(provider, css);
+# else
+    gtk_css_provider_load_from_data(provider, css, -1);
+# endif
+    gtk_style_context_add_provider_for_display(
+	    gtk_widget_get_display(gui.tabline), GTK_STYLE_PROVIDER(provider),
+	    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
+/*
+ * Handle clicking the close button of a tab.
+ */
+    static void
+tab_close_clicked_cb(GtkButton *button UNUSED, gpointer data)
+{
+    int idx = gtk_notebook_page_num(GTK_NOTEBOOK(gui.tabline),
+							   GTK_WIDGET(data));
+
+    if (idx >= 0)
+	send_tabline_menu_event(idx + 1, TABLINE_MENU_CLOSE);
+}
+
     void
 gui_mch_update_tabline(void)
 {
@@ -3049,17 +3035,41 @@ gui_mch_update_tabline(void)
 	page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(gui.tabline), nr);
 	if (page == NULL)
 	{
+	    GtkWidget	*spacer;
+	    GtkWidget	*close_button;
+
 	    page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	    gtk_widget_set_visible(page, TRUE);
 	    event_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	    gtk_widget_set_visible(event_box, TRUE);
+
+	    spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	    gtk_widget_add_css_class(spacer, "vim-tab-spacer");
+	    gtk_box_append(GTK_BOX(event_box), spacer);
+
 	    label = gtk_label_new("-Empty-");
+	    gtk_widget_set_hexpand(label, TRUE);
+	    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
 	    gtk_box_append(GTK_BOX(event_box), label);
 	    gtk_widget_set_visible(label, TRUE);
+	    g_object_set_data(G_OBJECT(event_box), "label", label);
+
+	    close_button = gtk_button_new_from_icon_name("window-close-symbolic");
+	    gtk_widget_add_css_class(close_button, "flat");
+	    gtk_widget_add_css_class(close_button, "circular");
+	    gtk_widget_set_valign(close_button, GTK_ALIGN_CENTER);
+	    gtk_widget_set_focus_on_click(close_button, FALSE);
+	    gtk_widget_set_tooltip_text(close_button, _("Close Tab"));
+	    g_signal_connect(close_button, "clicked",
+		    G_CALLBACK(tab_close_clicked_cb), page);
+	    gtk_box_append(GTK_BOX(event_box), close_button);
+
 	    gtk_notebook_insert_page(GTK_NOTEBOOK(gui.tabline),
 		    page, event_box, nr);
 	    gtk_notebook_set_tab_reorderable(GTK_NOTEBOOK(gui.tabline),
 		    page, TRUE);
+	    g_object_set(gtk_notebook_get_page(GTK_NOTEBOOK(gui.tabline), page),
+		    "tab-expand", TRUE, NULL);
 	}
 
 	// Attach motion event controller to detect which tab page is currently
@@ -3074,7 +3084,7 @@ gui_mch_update_tabline(void)
 	gtk_widget_add_controller(tab_widget, mcontroller);
 
 	event_box = gtk_notebook_get_tab_label(GTK_NOTEBOOK(gui.tabline), page);
-	label = gtk_widget_get_first_child(event_box);
+	label = g_object_get_data(G_OBJECT(event_box), "label");
 	get_tabline_label(tp, FALSE);
 	labeltext = CONVERT_TO_UTF8(NameBuff);
 	if (label != NULL && GTK_IS_LABEL(label))
@@ -3089,6 +3099,12 @@ gui_mch_update_tabline(void)
 
     while (gtk_notebook_get_nth_page(GTK_NOTEBOOK(gui.tabline), nr) != NULL)
 	gtk_notebook_remove_page(GTK_NOTEBOOK(gui.tabline), nr);
+
+    // With a single tab the tab is not highlighted and has no close button.
+    if (nr == 1)
+	gtk_widget_add_css_class(gui.tabline, "single-tab");
+    else
+	gtk_widget_remove_css_class(gui.tabline, "single-tab");
 
     if (gtk_notebook_get_current_page(GTK_NOTEBOOK(gui.tabline)) != curtabidx)
 	gtk_notebook_set_current_page(GTK_NOTEBOOK(gui.tabline), curtabidx);
@@ -3376,10 +3392,23 @@ gui_gtk_set_mnemonics(int enable)
     }
 }
 
+    static gboolean
+popupmenu_unparent_idle_cb(gpointer data)
+{
+    GtkWidget *popover = data;
+
+    if (gtk_widget_get_parent(popover) != NULL)
+	gtk_widget_unparent(popover);
+    g_object_unref(popover);
+    return G_SOURCE_REMOVE;
+}
+
     static void
 popupmenu_closed_cb(GtkWidget *popover, void *udata UNUSED)
 {
-    gtk_widget_unparent(popover);
+    // Unparenting destroys the popover, which GTK and the menu code still use
+    // after this signal.
+    g_idle_add(popupmenu_unparent_idle_cb, g_object_ref(popover));
     if (gui.drawarea != NULL)
 	gtk_widget_queue_draw(gui.drawarea);
 }
@@ -3768,28 +3797,29 @@ static const char * const toolbar_icon_names[] =
     /* 06 */ "edit-copy",
     /* 07 */ "edit-paste",
     /* 08 */ "document-print",
-    /* 09 */ "help-browser",
+    /* 09 */ "help-contents",		// help
     /* 10 */ "edit-find",
-    /* 11 */ "document-save",		// save all (no standard icon)
-    /* 12 */ "document-save",		// session save
+    /* 11 */ "document-save-as",	// save all (no standard icon)
+    /* 12 */ "document-save-as",	// session save
     /* 13 */ "document-new",		// session new
-    /* 14 */ "document-open",		// session load
-    /* 15 */ "system-run",
+    /* 14 */ "document-open-recent",	// session load
+    /* 15 */ "system-run",		// run script
     /* 16 */ "edit-find-replace",
-    /* 17 */ "window-close",
-    /* 18 */ "window-maximize-symbolic",	// maximize
-    /* 19 */ "window-minimize-symbolic",	// minimize
-    /* 20 */ "window-maximize-symbolic",	// split (no standard icon)
+    /* 17 */ "window-close",		// window close
+    /* 18 */ "view-fullscreen",		// maximize
+    /* 19 */ "view-restore",		// minimize
+    /* 20 */ "window-new",		// split (no standard icon)
     /* 21 */ "utilities-terminal",	// shell
-    /* 22 */ "go-previous",
-    /* 23 */ "go-next",
+    /* 22 */ "go-previous",		// find previous
+    /* 23 */ "go-next",			// find next
     /* 24 */ "help-browser",		// find help
-    /* 25 */ "edit-find",		// convert (no standard icon)
-    /* 26 */ "go-jump",
-    /* 27 */ "go-previous",		// back (reuse)
-    /* 28 */ "go-next",			// forward (reuse)
-    /* 29 */ "image-missing",
-    /* 30 */ "image-missing",
+    /* 25 */ "media-playback-start",	// make (no standard icon)
+    /* 26 */ "go-jump",			// tag jump
+    /* 27 */ "view-refresh",		// run ctags
+    /* 28 */ "view-dual",		// vertical split (no standard icon)
+    /* 29 */ "zoom-in",			// win max width
+    /* 30 */ "zoom-out",			// win min width
+    /* 31 */ "application-exit",	// exit
 };
 
     static void
@@ -4030,6 +4060,7 @@ gui_mch_menu_set_tip(vimmenu_T *menu)
     void
 gui_mch_destroy_menu(vimmenu_T *menu)
 {
+# ifdef FEAT_TOOLBAR
     // For toolbar buttons and separators, remove from the toolbar box.
     if (menu->parent != NULL && menu_is_toolbar(menu->parent->name))
     {
@@ -4040,6 +4071,7 @@ gui_mch_destroy_menu(vimmenu_T *menu)
 	}
 	return;
     }
+# endif
 
     // For popup menus, unparent the menu as well
     if (menu->name[0] == ']' || menu_is_popup(menu->name))
@@ -5298,5 +5330,163 @@ gui_gtk4_print_finish(void)
     }
 }
 #endif // USE_GTK4_PRINT_DIALOG
+
+#ifdef FEAT_IMAGE_GUI
+
+typedef struct
+{
+    GdkTexture *texture;
+} image_gdk_T;
+
+typedef struct
+{
+    GskRenderNode   **nodes; // Note that elements may be NULL
+    int		    n_nodes;
+} image_placement_gdk_T;
+
+    int
+image_gui_init(image_T *img)
+{
+    image_gdk_T	    *ctx = ALLOC_CLEAR_ONE(image_gdk_T);
+    GdkMemoryFormat fmt;
+    size_t	    stride;
+    GBytes	    *bytes;
+    size_t	    size;
+    int		    w, h;
+
+    if (ctx == NULL)
+	return FAIL;
+
+    if (img->fmt == IMAGE_FORMAT_RGBA)
+	fmt = GDK_MEMORY_R8G8B8A8;
+    else
+	fmt = GDK_MEMORY_R8G8B8;
+
+    image_get_dimensions(img, &w, &h);
+
+    size = (size_t)w * h * img->fmt;
+    stride = w * img->fmt;
+
+    bytes = g_bytes_new(img->data, size);
+    ctx->texture = gdk_memory_texture_new(w, h, fmt, bytes, stride);
+    g_bytes_unref(bytes);
+
+    img->backend_data = ctx;
+    return OK;
+}
+
+    void
+image_gui_uninit(image_T *img)
+{
+    image_gdk_T *ctx = img->backend_data;
+
+    g_object_unref(ctx->texture);
+    vim_free(ctx);
+}
+
+    static void
+clear_nodes(image_placement_gdk_T *ctx)
+{
+    if (ctx->nodes == NULL || gui.drawarea == NULL)
+	return;
+
+    for (int i = 0; i < ctx->n_nodes; i++)
+    {
+	if (ctx->nodes[i] == NULL)
+	    continue;
+	vim_draw_area_remove_external(
+		VIM_DRAW_AREA(gui.drawarea), ctx->nodes[i]);
+	gsk_render_node_unref(ctx->nodes[i]);
+    }
+    g_clear_pointer(&ctx->nodes, g_free);
+    ctx->n_nodes = 0;
+}
+
+    int
+image_placement_gui_init(image_placement_T *place)
+{
+    image_placement_gdk_T *ctx = ALLOC_CLEAR_ONE(image_placement_gdk_T);
+
+    if (ctx == NULL)
+	return FAIL;
+
+    place->backend_data = ctx;
+    return OK;
+}
+
+    void
+image_placement_gui_uninit(image_placement_T *place)
+{
+    image_placement_gdk_T *ctx = place->backend_data;
+
+    clear_nodes(ctx);
+    vim_free(ctx);
+}
+
+    void
+image_placement_gui_draw(image_placement_T *place)
+{
+    image_T		    *img = place->img;
+    image_placement_gdk_T   *ctx = place->backend_data;
+    image_gdk_T		    *ictx = img->backend_data;
+    pixman_box32_t	    *rects;
+    int			    n_rects;
+    int			    iw, ih;
+    GskRenderNode	    *texture_node;
+
+    rects = pixman_region32_rectangles(&place->visible, &n_rects);
+    if (rects == NULL)
+	return;
+
+    clear_nodes(ctx);
+    if (n_rects == 0)
+	return;
+
+    image_get_dimensions(img, &iw, &ih);
+    texture_node = gsk_texture_node_new(ictx->texture,
+	    &GRAPHENE_RECT_INIT(
+		FILL_X(place->col - place->x_off),
+		FILL_Y(place->row - place->y_off),
+		PHY2LOG(iw), PHY2LOG(ih)));
+
+    if (texture_node == NULL)
+	// Not sure if this can happen...
+	return;
+
+    ctx->nodes = g_malloc_n(n_rects, sizeof(GskRenderNode *));
+    ctx->n_nodes = n_rects;
+
+    for (int i = 0; i < n_rects; i++)
+    {
+	pixman_box32_t	rect = rects[i];
+	int		row, col;
+	int		posx, posy;
+	int		x, y, w, h;
+	GskRenderNode	*node;
+
+	image_placement_subrect(place, rect, &row, &col, &x, &y, &w, &h, false);
+	posx = FILL_X(col);
+	posy = FILL_Y(row);
+
+	node = gsk_clip_node_new(texture_node,
+		&GRAPHENE_RECT_INIT(posx, posy, w, h));
+
+	if (node != NULL)
+	    vim_draw_area_add_external(VIM_DRAW_AREA(gui.drawarea), node);
+
+	ctx->nodes[i] = node;
+    }
+    gsk_render_node_unref(texture_node);
+}
+
+    void
+image_placement_gui_clear(image_placement_T *place)
+{
+    image_placement_gdk_T   *ctx = place->backend_data;
+
+    clear_nodes(ctx);
+}
+
+#endif
 
 #endif // FEAT_GUI_GTK

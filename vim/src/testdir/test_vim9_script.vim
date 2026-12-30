@@ -344,7 +344,7 @@ def Test_const_bang()
       ll[3] = 99
   END
   v9.CheckDefExecFailure(lines, 'E1118:', 2)
-  v9.CheckScriptFailure(['vim9script'] + lines, 'E684:', 3)
+  v9.CheckScriptFailure(['vim9script'] + lines, 'E1118:', 3)
 
   lines =<< trim END
       const dd = {one: 1, two: 2}
@@ -382,9 +382,9 @@ def Test_block()
 enddef
 
 def Test_block_failure()
-  v9.CheckDefFailure(['{', 'var inner = 1', '}', 'echo inner'], 'E1001:')
-  v9.CheckDefFailure(['}'], 'E1025:')
-  v9.CheckDefFailure(['{', 'echo 1'], 'E1026:')
+  v9.CheckDefFailure(['{', 'var inner = 1', '}', 'echo inner'], 'E1001: Variable not found: inner')
+  v9.CheckDefFailure(['}'], 'E1025: Using } outside of a block scope')
+  v9.CheckDefFailure(['{', 'echo 1'], 'E1026: Missing }')
 enddef
 
 def Test_block_local_vars()
@@ -636,6 +636,21 @@ def Test_command_block_heredoc()
     endtry
     delcommand SomeCommand
     unlet g:someVar
+  CODE
+  v9.CheckSourceSuccess(lines)
+enddef
+
+" A line in a :def that starts with a string is not a heredoc, even when the
+" string reads like one.
+def Test_def_line_starting_with_string_not_heredoc()
+  var lines =<< trim CODE
+    vim9script
+    def F(): list<string>
+      var l = ['a',
+        'text =<< END', 'b']
+      return l
+    enddef
+    assert_equal(['a', 'text =<< END', 'b'], F())
   CODE
   v9.CheckSourceSuccess(lines)
 enddef
@@ -1040,7 +1055,7 @@ def Test_try_catch_throw()
         echo 'something'
       endtry
   END
-  v9.CheckScriptFailure(lines, 'E1032:')
+  v9.CheckScriptFailure(lines, 'E1032: Missing :catch or :finally: endtry')
 
   # skipping try-finally-endtry when try-finally-endtry is used in another block
   lines =<< trim END
@@ -1122,14 +1137,893 @@ def Test_unreachable_after()
   v9.CheckScriptFailure(lines, 'E1095: Unreachable code after :return')
 enddef
 
+" Tests for unreachable code after an if-else block.
+def Test_unreachable_after_if_basic()
+  # Both branches of a simple if-else return.
+  var lines =<< trim END
+    vim9script
+    def SimpleReturn(n: number): string
+      if n > 10
+        return 'a'
+      else
+        return 'b'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 6)
+
+  # Both branches of a simple if-else throw.
+  lines =<< trim END
+    vim9script
+    def SimpleThrowBothBranches(n: number): string
+      if n > 10
+        throw 'Error A'
+      else
+        throw 'Error B'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 6)
+
+  # One branch returns, the other throws; both terminate.
+  lines =<< trim END
+    vim9script
+    def ReturnThenThrow(n: number): string
+      if n > 10
+        return 'ok'
+      else
+        throw 'failed'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 6)
+
+  # Same as above with the throw/return branches swapped.
+  lines =<< trim END
+    vim9script
+    def ThrowThenReturn(n: number): string
+      if n > 10
+        throw 'failed'
+      else
+        return 'ok'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 6)
+
+  # Every branch of an if/elseif/elseif/else chain returns.
+  lines =<< trim END
+    vim9script
+    def MultiElseIfReturn(n: number): number
+      if n == 1
+        return 10
+      elseif n == 2
+        return 20
+      elseif n == 3
+        return 30
+      else
+        return 0
+      endif
+      echo "finished"
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # Every branch of an if/elseif/elseif/else chain throws.
+  lines =<< trim END
+    vim9script
+    def MultiElseIfThrow(n: number): number
+      if n == 1
+        throw 'Err 1'
+      elseif n == 2
+        throw 'Err 2'
+      elseif n == 3
+        throw 'Err 3'
+      else
+        throw 'Err else'
+      endif
+      echo "finished"
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # Every branch of an if/elseif/elseif/else chain terminates via a mix of
+  # return and throw.
+  lines =<< trim END
+    vim9script
+    def MultiElseIfReturnThrow(n: number): number
+      if n == 1
+        return 10
+      elseif n == 2
+        throw 'Err 2'
+      elseif n == 3
+        return 30
+      else
+        throw 'Err else'
+      endif
+      echo "finished"
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # No "else": the if returns but code can still fall through.
+  lines =<< trim END
+    vim9script
+    def MissingElseReturn(n: number): string
+      if n > 10
+        return 'a'
+      endif
+      return 'b'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # No "else": even though every present branch terminates, the missing
+  # else still allows falling through.
+  lines =<< trim END
+    vim9script
+    def MissingElseAllTerminate(n: number): string
+      if n == 1
+        return 'a'
+      elseif n == 2
+        throw 'err'
+      elseif n == 3
+        return 'c'
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # No "else": the if throws but code can still fall through.
+  lines =<< trim END
+    vim9script
+    def MissingElseThrow(n: number): string
+      if n > 10
+        throw 'Err a'
+      endif
+      return 'b'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # An empty "else" branch never terminates, so the if doesn't either.
+  lines =<< trim END
+    vim9script
+    def EmptyElse(n: number): string
+      if n > 10
+        return 'a'
+      else
+      endif
+      return 'b'
+    enddef
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # An empty "if" branch never terminates, so the if doesn't either.
+  lines =<< trim END
+    vim9script
+    def EmptyIf(n: number): string
+      if n > 10
+      else
+        return 'b'
+      endif
+      return 'c'
+    enddef
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # The "elseif" branch falls through, so the if/elseif/else doesn't
+  # terminate even though the other branches return.
+  lines =<< trim END
+    vim9script
+    def NonTerminatingElseIfReturn(n1: number, n2: number): number
+      if n1 == 1
+        return 100
+      elseif n2 == 2
+        var x = 42
+      else
+        return 300
+      endif
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # Same as above, but the terminating branches throw instead of return.
+  lines =<< trim END
+    vim9script
+    def NonTerminatingElseIfThrow(n1: number, n2: number): number
+      if n1 == 1
+        throw 'Err 1'
+      elseif n2 == 2
+        var x = 42
+      else
+        return 300
+      endif
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+enddef
+
+def Test_unreachable_after_if_nested()
+  # A nested if-else, where every branch (inner and outer) returns.
+  var lines =<< trim END
+    vim9script
+    def NestedIfReturn(n1: number, n2: number): string
+      if n1 > 10
+        if n2 < 5
+          return 'a'
+        else
+          return 'b'
+        endif
+      else
+        return 'c'
+      endif
+      return 'done'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # The inner if-else terminates, but the outer if has no "else", so
+  # code can still fall through.
+  lines =<< trim END
+    vim9script
+    def InnerTerminatingOuterFallsThrough(n1: number, n2: number): string
+      if n1 > 10
+        if n2 > 10
+          return 'a'
+        else
+          return 'b'
+        endif
+      endif
+      return 'c'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # Same as above, but the inner if/elseif/else mixes return and throw.
+  lines =<< trim END
+    vim9script
+    def ElseIfInnerTerminatesOuterFallsThrough(n1: number, n2: number): string
+      if n1 > 10
+        if n2 == 1
+          return 'a'
+        elseif n2 == 2
+          throw 'b'
+        else
+          return 'c'
+        endif
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # A nested if-else, where every branch (inner and outer) throws.
+  lines =<< trim END
+    vim9script
+    def NestedIfBothThrow(n1: number, n2: number): string
+      if n1 > 10
+        if n2 < 5
+          throw 'Err a'
+        else
+          throw 'Err b'
+        endif
+      else
+        throw 'Err c'
+      endif
+      return 'done'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # A nested if-else, where every branch terminates via a mix of return
+  # and throw.
+  lines =<< trim END
+    vim9script
+    def NestedIfMixed(n1: number, n2: number): string
+      if n1 > 10
+        if n2 < 5
+          return 'a'
+        else
+          throw 'Err b'
+        endif
+      else
+        return 'c'
+      endif
+      return 'done'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # A nested if inside a for loop, where every branch either breaks,
+  # continues or returns.
+  lines =<< trim END
+    vim9script
+    def NestedBreakContinue(): number
+      for i in [1, 2, 3]
+        if i > 1
+          if i == 2
+            continue
+          else
+            break
+          endif
+        else
+          return 10
+        endif
+        echo 'unreachable'
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 11)
+
+  # The inner if has no "else", so the nested if-else doesn't terminate.
+  lines =<< trim END
+    vim9script
+    def IncompleteNestedIfReturn(n1: number, n2: number): string
+      if n1
+        if n2
+          return 'a'
+        endif
+      else
+        return 'b'
+      endif
+      return 'c'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # Same as above, but the terminating branches throw instead of return.
+  lines =<< trim END
+    vim9script
+    def IncompleteNestedIfThrow(n1: number, n2: number): string
+      if n1
+        if n2
+          throw 'Err a'
+        endif
+      else
+        throw 'Err b'
+      endif
+      return 'c'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+enddef
+
+def Test_unreachable_after_if_loop()
+  # break/return terminate the if-else, but the loop can still fall
+  # through normally after the endfor.
+  var lines =<< trim END
+    vim9script
+    def BreakOrReturnFallsThroughLoop(): number
+      for i in [1, 2, 3]
+        if i == 2
+          break
+        else
+          return 10
+        endif
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # break/return in an if-else make the code after the endif, inside the
+  # loop body, unreachable.
+  lines =<< trim END
+    vim9script
+    def BreakMakesFollowingCodeUnreachable(): number
+      for i in [1, 2, 3]
+        if i == 2
+          break
+        else
+          return 10
+        endif
+        echo 'unreachable'
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 7)
+
+  # Same as above but with "continue" instead of "break".
+  lines =<< trim END
+    vim9script
+    def ContinueMakesFollowingCodeUnreachable(): number
+      for i in [1, 2, 3]
+        if i == 2
+          continue
+        else
+          return 10
+        endif
+        echo 'unreachable'
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 7)
+
+  # Both branches of the if-else "continue", so the loop body code after
+  # the endif is unreachable.
+  lines =<< trim END
+    vim9script
+    def BothBranchesContinue(): number
+      for i in [1, 2, 3]
+        if i == 2
+          continue
+        else
+          continue
+        endif
+        echo 'unreachable'
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 7)
+
+  # An if/elseif/else where each branch terminates differently: break,
+  # continue and return.
+  lines =<< trim END
+    vim9script
+    def BreakContinueReturnAllTerminate(): number
+      for i in [1, 2, 3]
+        if i == 1
+          break
+        elseif i == 2
+          continue
+        else
+          return 10
+        endif
+        echo 'unreachable'
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 9)
+
+  # Same as above, but the last branch falls through instead of
+  # returning, so the code after the endif stays reachable.
+  lines =<< trim END
+    vim9script
+    def BreakContinueReturnNotAllTerminate(): number
+      for i in [1, 2, 3]
+        if i == 1
+          break
+        elseif i == 2
+          continue
+        else
+          var x = 10
+        endif
+        echo 'reachable'
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # "break" in one branch and "throw" in the other; no code follows the
+  # if-else, so nothing should be reported unreachable.
+  lines =<< trim END
+    vim9script
+    def BreakInBranchWithThrow(): number
+      for i in [1, 2, 3]
+        if i == 2
+          break
+        else
+          throw 'Err a'
+        endif
+      endfor
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # "continue"/"return" in a while loop's if-else fall through the loop
+  # normally, same as with a for loop.
+  lines =<< trim END
+    vim9script
+    def ContinueOrReturnFallsThroughLoop(): number
+      var i = 0
+      while i < 3
+        i += 1
+        if i == 2
+          continue
+        else
+          return 10
+        endif
+      endwhile
+      return 0
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+enddef
+
+def Test_unreachable_after_if_trycatch()
+  # In both branches, both the try and the (bare) catch return.
+  var lines =<< trim END
+    vim9script
+    def TryCatchAllReturn(n: number): string
+      if n > 10
+        try
+          return 'try_a'
+        catch
+          return 'catch_a'
+        endtry
+      else
+        try
+          return 'try_b'
+        catch
+          return 'catch_b'
+        endtry
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 14)
+
+  # In both branches, both the try and the (bare) catch throw.
+  lines =<< trim END
+    vim9script
+    def TryCatchAllThrow(n: number)
+      if n > 10
+        try
+          throw 'err_try_a'
+        catch
+          throw 'err_catch_a'
+        endtry
+      else
+        try
+          throw 'err_try_b'
+        catch
+          throw 'err_catch_b'
+        endtry
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 14)
+
+  # Try/catch terminate via a mix of throw and return in each branch.
+  lines =<< trim END
+    vim9script
+    def TryCatchMixedExits(n: number): string
+      if n > 10
+        try
+          throw 'err'
+        catch
+          return 'handled'
+        endtry
+      else
+        try
+          return 'ok'
+        catch
+          throw 'unhandled'
+        endtry
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 14)
+
+  # A catch block that doesn't return or throw leaves the branch reachable.
+  lines =<< trim END
+    vim9script
+    def CatchSwallowsException(n: number): string
+      if n > 10
+        try
+          throw 'error'
+        catch
+          echo "caught, but no return or re-throw!"
+        endtry
+      else
+        return 'b'
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # Try block returns, but if an exception occurs prior or inside, catch block
+  # falls through.
+  lines =<< trim END
+    vim9script
+    def TryReturnsCatchDoesNot(n: number): string
+      if n > 10
+        try
+          return 'a'
+        catch /SpecificError/
+          var x = 42  # Missing return or throw in catch!
+        endtry
+      else
+        throw 'error_else'
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # Second catch clause (with a pattern) falls through, leaving the
+  # try/catch reachable even though the first catch returns.
+  lines =<< trim END
+    vim9script
+    def MultiCatchPartialReturn(n: number): string
+      if n > 10
+        try
+          throw 'ErrA'
+        catch /ErrA/
+          return 'handled_a'
+        catch /ErrB/
+          var x = 1
+        endtry
+      else
+        return 'b'
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # An if-else that both returns is nested inside a try, with a
+  # terminating catch; the whole try/catch terminates.
+  lines =<< trim END
+    vim9script
+    def IfInsideTry(n: number): string
+      try
+        if n > 10
+          return 'a'
+        else
+          return 'b'
+        endif
+      catch
+        return 'caught'
+      endtry
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # The catch swallows the exception without returning/throwing, so the
+  # try/catch (and the if-else nested inside the try) stays reachable.
+  lines =<< trim END
+    vim9script
+    def IfInsideTryCatchFallsThrough(n: number): string
+      try
+        if n > 10
+          throw 'err'
+        else
+          return 'b'
+        endif
+      catch
+        echo 'caught'
+      endtry
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+enddef
+
+def Test_unreachable_after_if_finally()
+  # Even if try/catch don't terminate, a return or throw in finally forces
+  # termination.
+  var lines =<< trim END
+    vim9script
+    def TerminatedByFinally(n: number): string
+      if n > 10
+        try
+          echo "no return here"
+        catch
+          echo "no return here either"
+        finally
+          return 'finally_a'
+        endtry
+      else
+        try
+          echo "no return"
+        finally
+          throw 'finally_b_err'
+        endtry
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 16)
+
+  # Try has no return/throw, finally runs without exit -> falls through.
+  lines =<< trim END
+    vim9script
+    def FinallyWithoutExit(n: number): string
+      if n > 10
+        try
+          var a = 1
+        finally
+          var b = 2  # Finally executes, but does not return or throw
+        endtry
+      else
+        return 'else_branch'
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # "finally" returning overrides a try that returns.
+  lines =<< trim END
+    vim9script
+    def FinallyReturnOverridesReturn(): string
+      if true
+        try
+          return 'try'
+        finally
+          return 'finally'
+        endtry
+      else
+        return 'else'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # "finally" returning overrides a try that throws.
+  lines =<< trim END
+    vim9script
+    def FinallyReturnOverridesThrow(): string
+      if true
+        try
+          throw 'try'
+        finally
+          return 'finally'
+        endtry
+      else
+        return 'else'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # "finally" throwing overrides a try that returns.
+  lines =<< trim END
+    vim9script
+    def FinallyThrowOverridesReturn(): string
+      if true
+        try
+          return 'try'
+        finally
+          throw 'finally'
+        endtry
+      else
+        return 'else'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+
+  # Only one branch has a try/finally that terminates; the other branch
+  # falls through, so the if-else stays reachable.
+  lines =<< trim END
+    vim9script
+    def TryOnlyOneBranch(n: number): string
+      if n > 10
+        try
+          return 'a'
+        finally
+          echo 'done'
+        endtry
+      else
+        echo 'not terminated'
+      endif
+      return 'reachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptSuccess(lines)
+
+  # Both branches have a try/finally, where the try itself (not the
+  # finally) terminates via return or throw.
+  lines =<< trim END
+    vim9script
+    def TryBothBranches(n: number): string
+      if n > 10
+        try
+          return 'a'
+        finally
+          echo 'done'
+        endtry
+      else
+        try
+          throw 'err'
+        finally
+          echo 'done'
+        endtry
+      endif
+      return 'unreachable'
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 14)
+
+  # A non-terminating finally does not prevent a return in the try from
+  # terminating the overall construct.
+  lines =<< trim END
+    vim9script
+    def ReturnWithNonTerminatingFinally(): string
+      if true
+        try
+          return 'a'
+        finally
+          echo 'finally'
+        endtry
+      else
+        return 'b'
+      endif
+      var x = 1
+    enddef
+    defcompile
+  END
+  v9.CheckSourceScriptFailure(lines, 'E1095: Unreachable code after :return', 10)
+enddef
+
+" The following used to crash Vim
 def Test_throw_in_nested_try()
   var lines =<< trim END
       vim9script
 
+      var caught = ''
       def Try(F: func(): void)
         try
           F()
         catch
+          caught = v:exception
         endtry
       enddef
 
@@ -1152,9 +2046,11 @@ def Test_throw_in_nested_try()
       try
         Test_TryMethod()
       catch
+        caught = 'outer: ' .. v:exception
       endtry
+      assert_equal('Foobar', caught)
   END
-  v9.CheckScriptSuccess(lines)
+  v9.CheckSourceSuccess(lines)
 enddef
 
 def Test_try_var_decl()
@@ -1207,7 +2103,7 @@ def Test_try_ends_in_return()
       enddef
       assert_equal('foo', Foo())
   END
-  v9.CheckScriptFailure(lines, 'E1095:')
+  v9.CheckScriptFailure(lines, 'E1095: Unreachable code after :return')
 
   lines =<< trim END
       vim9script
@@ -1217,10 +2113,11 @@ def Test_try_ends_in_return()
         catch /x/
           return 'caught'
         endtry
+        return 'aaa'
       enddef
       assert_equal('foo', Foo())
   END
-  v9.CheckScriptFailure(lines, 'E1027:')
+  v9.CheckScriptFailure(lines, 'E1095: Unreachable code after :return')
 
   lines =<< trim END
       vim9script
@@ -1236,7 +2133,6 @@ def Test_try_ends_in_return()
       assert_equal('done', Foo())
   END
   v9.CheckScriptSuccess(lines)
-
 enddef
 
 def Test_try_in_catch()
@@ -1257,12 +2153,19 @@ def Test_try_in_catch()
           catch /nothing/
             seq->add('notreached')
           endtry
-          seq->add('done')
+          seq->add('notreached')
         endtry
       enddef
-      DoIt()
-      assert_equal(['throw 1', 'catch', 'throw 2', 'done'], seq)
+      # the error in the catch block is not caught by "catch /nothing/"
+      try
+        DoIt()
+      catch /E684:/
+        seq->add(v:exception)
+      endtry
+      assert_equal(['throw 1', 'catch', 'throw 2',
+            'Vim:E684: List index out of range: 0'], seq)
   END
+  v9.CheckSourceSuccess(lines)
 enddef
 
 def Test_error_in_catch()
@@ -1273,7 +2176,7 @@ def Test_error_in_catch()
         eval [][0]
       endtry
   END
-  v9.CheckDefExecFailure(lines, 'E684:', 4)
+  v9.CheckDefExecFailure(lines, 'E684: List index out of range: 0', 4)
 enddef
 
 " Test for :while at the very start of a function that :continue jumps to
@@ -1484,6 +2387,7 @@ def Test_try_catch_nested()
     l->add('4')
   endtry
   assert_equal(['1', '2', '3', '4'], l)
+  unlet g:thrown_func g:thrown_def g:in_finally
 enddef
 
 call test_override('unreachable', 1)
@@ -1529,22 +2433,22 @@ def Test_try_catch_match()
 enddef
 
 def Test_try_catch_fails()
-  v9.CheckDefFailure(['catch'], 'E603:')
-  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'catch'], 'E1033:')
-  v9.CheckDefFailure(['try', 'echo 0', 'catch /pat'], 'E1067:')
-  v9.CheckDefFailure(['finally'], 'E606:')
-  v9.CheckDefFailure(['try', 'echo 0', 'finally', 'echo 1', 'finally'], 'E607:')
-  v9.CheckDefFailure(['endtry'], 'E602:')
-  v9.CheckDefFailure(['while 1', 'endtry'], 'E170:')
-  v9.CheckDefFailure(['for i in range(5)', 'endtry'], 'E170:')
-  v9.CheckDefFailure(['if 1', 'endtry'], 'E171:')
-  v9.CheckDefFailure(['try', 'echo 1', 'endtry'], 'E1032:')
-  v9.CheckDefFailure(['try'], 'E600:')
-  v9.CheckDefFailure(['try', 'echo 0'], 'E600:')
-  v9.CheckDefFailure(['try', 'echo 0', 'catch'], 'E600:')
-  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'echo 1'], 'E600:')
-  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'echo 1', 'finally'], 'E600:')
-  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'echo 1', 'finally', 'echo 2'], 'E600:')
+  v9.CheckDefFailure(['catch'], 'E603: :catch without :try')
+  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'catch'], 'E1033: Catch unreachable after catch-all')
+  v9.CheckDefFailure(['try', 'echo 0', 'catch /pat'], 'E1067: Separator mismatch: /pat')
+  v9.CheckDefFailure(['finally'], 'E606: :finally without :try')
+  v9.CheckDefFailure(['try', 'echo 0', 'finally', 'echo 1', 'finally'], 'E607: Multiple :finally')
+  v9.CheckDefFailure(['endtry'], 'E602: :endtry without :try')
+  v9.CheckDefFailure(['while 1', 'endtry'], 'E170: Missing :endwhile')
+  v9.CheckDefFailure(['for i in range(5)', 'endtry'], 'E170: Missing :endfor')
+  v9.CheckDefFailure(['if 1', 'endtry'], 'E171: Missing :endif')
+  v9.CheckDefFailure(['try', 'echo 1', 'endtry'], 'E1032: Missing :catch or :finally')
+  v9.CheckDefFailure(['try'], 'E600: Missing :endtry')
+  v9.CheckDefFailure(['try', 'echo 0'], 'E600: Missing :endtry')
+  v9.CheckDefFailure(['try', 'echo 0', 'catch'], 'E600: Missing :endtry')
+  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'echo 1'], 'E600: Missing :endtry')
+  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'echo 1', 'finally'], 'E600: Missing :endtry')
+  v9.CheckDefFailure(['try', 'echo 0', 'catch', 'echo 1', 'finally', 'echo 2'], 'E600: Missing :endtry')
 
   # Missing :endtry inside a nested :try
   var outer1 =<< trim END
@@ -1558,15 +2462,15 @@ def Test_try_catch_fails()
         echo 2
       endtry
   END
-  v9.CheckDefFailure(outer1 + ['try'] + outer2, 'E600:')
-  v9.CheckDefFailure(outer1 + ['try', 'echo 10'] + outer2, 'E600:')
-  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch'] + outer2, 'E600:')
-  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch', 'echo 11'] + outer2, 'E600:')
-  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch', 'echo 11', 'finally'] + outer2, 'E607:')
-  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch', 'echo 11', 'finally', 'echo 12'] + outer2, 'E607:')
+  v9.CheckDefFailure(outer1 + ['try'] + outer2, 'E600: Missing :endtry')
+  v9.CheckDefFailure(outer1 + ['try', 'echo 10'] + outer2, 'E600: Missing :endtry')
+  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch'] + outer2, 'E600: Missing :endtry')
+  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch', 'echo 11'] + outer2, 'E600: Missing :endtry')
+  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch', 'echo 11', 'finally'] + outer2, 'E607: Multiple :finally')
+  v9.CheckDefFailure(outer1 + ['try', 'echo 10', 'catch', 'echo 11', 'finally', 'echo 12'] + outer2, 'E607: Multiple :finally')
 
-  v9.CheckDefFailure(['throw'], 'E1143:')
-  v9.CheckDefFailure(['throw xxx'], 'E1001:')
+  v9.CheckDefFailure(['throw'], 'E1143: Empty expression: ""')
+  v9.CheckDefFailure(['throw xxx'], 'E1001: Variable not found: xxx')
 enddef
 
 def Try_catch_skipped()
@@ -1606,11 +2510,11 @@ def Test_throw_line_number()
     try
       Func2()
     catch /exception/
-      assert_match('line 4', v:throwpoint)
+      assert_match(', line 4$', v:throwpoint)
     endtry
-    assert_match('line 3', v:throwpoint)
+    assert_match(', line 3$', v:throwpoint)
   endtry
-  assert_match('', v:throwpoint)
+  assert_equal('', v:throwpoint)
 enddef
 
 
@@ -2074,18 +2978,18 @@ def Test_if_elseif_else()
 enddef
 
 def Test_if_elseif_else_fails()
-  v9.CheckDefFailure(['elseif true'], 'E582:')
-  v9.CheckDefFailure(['else'], 'E581:')
-  v9.CheckDefFailure(['endif'], 'E580:')
-  v9.CheckDefFailure(['if g:abool', 'elseif xxx'], 'E1001:')
-  v9.CheckDefFailure(['if true', 'echo 1'], 'E171:')
+  v9.CheckDefFailure(['elseif true'], 'E582: :elseif without :if')
+  v9.CheckDefFailure(['else'], 'E581: :else without :if')
+  v9.CheckDefFailure(['endif'], 'E580: :endif without :if')
+  v9.CheckDefFailure(['if g:abool', 'elseif xxx'], 'E1001: Variable not found: xxx')
+  v9.CheckDefFailure(['if true', 'echo 1'], 'E171: Missing :endif')
 
   var lines =<< trim END
       var s = ''
       if s = ''
       endif
   END
-  v9.CheckDefFailure(lines, 'E488:')
+  v9.CheckDefFailure(lines, 'E488: Trailing characters:  = ''''')
 
   lines =<< trim END
       var s = ''
@@ -2093,7 +2997,7 @@ def Test_if_elseif_else_fails()
       elseif s = ''
       endif
   END
-  v9.CheckDefFailure(lines, 'E488:')
+  v9.CheckDefFailure(lines, 'E488: Trailing characters:  = ''''')
 
 
   lines =<< trim END
@@ -2102,7 +3006,7 @@ def Test_if_elseif_else_fails()
       else
       endif
   END
-  v9.CheckSourceDefFailure(lines, 'E583:')
+  v9.CheckSourceDefFailure(lines, 'E583: Multiple :else')
 
   lines =<< trim END
       var a = 3
@@ -2112,7 +3016,7 @@ def Test_if_elseif_else_fails()
       else
       endif
   END
-  v9.CheckSourceDefFailure(lines, 'E584:')
+  v9.CheckSourceDefFailure(lines, 'E584: :elseif after :else')
 
   lines =<< trim END
       var cond = true
@@ -2314,13 +3218,14 @@ def Test_if_const_expr()
   else
     var [a] = [10]
   endif
+  unlet g:glob
 enddef
 
 def Test_if_const_expr_fails()
-  v9.CheckDefFailure(['if "aaa" == "bbb'], 'E114:')
-  v9.CheckDefFailure(["if 'aaa' == 'bbb"], 'E115:')
-  v9.CheckDefFailure(["if has('aaa'"], 'E110:')
-  v9.CheckDefFailure(["if has('aaa') ? true false"], 'E109:')
+  v9.CheckDefFailure(['if "aaa" == "bbb'], 'E114: Missing double quote: "bbb')
+  v9.CheckDefFailure(["if 'aaa' == 'bbb"], 'E115: Missing single quote: ''bbb')
+  v9.CheckDefFailure(["if has('aaa'"], 'E110: Missing '')''')
+  v9.CheckDefFailure(["if has('aaa') ? true false"], 'E109: Missing '':'' after ''?''')
 enddef
 
 def s:RunNested(i: number): number
@@ -2837,6 +3742,46 @@ def Test_for_loop_list_of_lists()
   v9.CheckDefAndScriptSuccess(lines)
 enddef
 
+" A closure created in a loop that is left by an exception keeps the variables
+" of its iteration.  Using freed memory was only detected with ASan.
+def Test_for_loop_closure_after_exception()
+  var lines =<< trim END
+    vim9script
+    def F()
+      for i in range(3)
+        var v = 'v' .. i
+        g:Clo = () => v
+        if i == 1
+          throw 'out'
+        endif
+      endfor
+    enddef
+    try
+      F()
+    catch /out/
+    endtry
+    assert_equal('v1', g:Clo())
+
+    def G(): list<func>
+      var fl: list<func>
+      try
+        for i in range(4)
+          var v = 'v' .. i
+          fl->add(() => v)
+          if i == 2
+            throw 'x'
+          endif
+        endfor
+      catch
+      endtry
+      return fl
+    enddef
+    assert_equal(['v0', 'v1', 'v2'], G()->mapnew((_, Fn) => Fn()))
+  END
+  v9.CheckScriptSuccess(lines)
+  unlet g:Clo
+enddef
+
 def Test_for_loop_with_closure()
   # using the loop variable in a closure results in the last used value
   var lines =<< trim END
@@ -3064,18 +4009,18 @@ def Test_for_loop_with_closure_after_another_loop()
 enddef
 
 def Test_for_loop_fails()
-  v9.CheckDefAndScriptFailure(['for '], ['E1097:', 'E690:'])
-  v9.CheckDefAndScriptFailure(['for x'], ['E1097:', 'E690:'])
-  v9.CheckDefAndScriptFailure(['for x in'], ['E1097:', 'E15:'])
-  v9.CheckDefAndScriptFailure(['for # in range(5)'], 'E690:')
-  v9.CheckDefAndScriptFailure(['for i In range(5)'], 'E690:')
+  v9.CheckDefAndScriptFailure(['for '], ['E1097: Line incomplete', 'E690: Missing "in" after :for'])
+  v9.CheckDefAndScriptFailure(['for x'], ['E1097: Line incomplete', 'E690: Missing "in" after :for'])
+  v9.CheckDefAndScriptFailure(['for x in'], ['E1097: Line incomplete', 'E15: Invalid expression: ""'])
+  v9.CheckDefAndScriptFailure(['for # in range(5)'], 'E690: Missing "in" after :for')
+  v9.CheckDefAndScriptFailure(['for i In range(5)'], 'E690: Missing "in" after :for')
   v9.CheckDefAndScriptFailure(['var x = 5', 'for x in range(5)', 'endfor'], ['E1017:', 'E1041:'])
-  v9.CheckScriptFailure(['vim9script', 'var x = 5', 'for x in range(5)', '# comment', 'endfor'], 'E1041:', 3)
-  v9.CheckScriptFailure(['def Func(arg: any)', 'for arg in range(5)', 'enddef', 'defcompile'], 'E1006:')
+  v9.CheckScriptFailure(['vim9script', 'var x = 5', 'for x in range(5)', '# comment', 'endfor'], 'E1041: Redefining script item: "x"', 3)
+  v9.CheckScriptFailure(['def Func(arg: any)', 'for arg in range(5)', 'enddef', 'defcompile'], 'E1006: arg is used as an argument')
   delfunc! g:Func
-  v9.CheckDefFailure(['for i in xxx'], 'E1001:')
-  v9.CheckDefFailure(['endfor'], 'E588:')
-  v9.CheckDefFailure(['for i in range(3)', 'echo 3'], 'E170:')
+  v9.CheckDefFailure(['for i in xxx'], 'E1001: Variable not found: xxx')
+  v9.CheckDefFailure(['endfor'], 'E588: :endfor without :for')
+  v9.CheckDefFailure(['for i in range(3)', 'echo 3'], 'E170: Missing :endfor')
 
   # wrong type detected at compile time
   v9.CheckDefFailure(['for i in {a: 1}', 'echo 3', 'endfor'], 'E1177: For loop on dict not supported')
@@ -3091,7 +4036,7 @@ def Test_for_loop_fails()
         e = {a: 0, b: ''}
       endfor
   END
-  v9.CheckDefAndScriptFailure(lines, ['E1018:', 'E46:'], 3)
+  v9.CheckDefAndScriptFailure(lines, ['E1018: Cannot assign to a constant: e', 'E46: Cannot change read-only variable "e"'], 3)
 
   lines =<< trim END
       for nr: number in ['foo']
@@ -3104,7 +4049,7 @@ def Test_for_loop_fails()
         echo n
       endfor
   END
-  v9.CheckDefAndScriptFailure(lines, 'E1059:', 1)
+  v9.CheckDefAndScriptFailure(lines, 'E1059: No white space allowed before colon:  : number in [1, 2]', 1)
 
   lines =<< trim END
       var d: dict<number> = {a: 1, b: 2}
@@ -3179,7 +4124,7 @@ def Test_for_loop_fails()
   END
   v9.CheckDefSuccess(lines)
 
-  v9.CheckDefFailure(['for x in range(3)'] + lines + ['endfor'], 'E1306:')
+  v9.CheckDefFailure(['for x in range(3)'] + lines + ['endfor'], 'E1306: Loop nesting too deep')
 
   # Test for too many for loops
   lines =<< trim END
@@ -3215,23 +4160,45 @@ enddef
 
 def Test_for_loop_script_var()
   # cannot use s:var in a :def function
-  v9.CheckDefFailure(['for s:var in range(3)', 'echo 3'], 'E1254:')
+  v9.CheckDefFailure(['for s:var in range(3)', 'echo 3'], 'E1254: Cannot use script variable in for loop')
 
-  # can use s:var in Vim9 script, with or without s:
+  # cannot use s:var in Vim9 script either, can use it without s:
   var lines =<< trim END
     vim9script
-    var total = 0
     for s:var in [1, 2, 3]
-      total += s:var
     endfor
-    assert_equal(6, total)
+  END
+  v9.CheckSourceFailure(lines,
+      'E1268: Cannot use s: in Vim9 script: s:var in [1, 2, 3]', 2)
 
-    total = 0
+  lines =<< trim END
+    vim9script
+    var total = 0
     for var in [1, 2, 3]
       total += var
     endfor
     assert_equal(6, total)
   END
+  v9.CheckSourceSuccess(lines)
+enddef
+
+" At script level the loop variable does not get the type of the first item.
+" Compiled code trusted that type, which crashed.
+def Test_for_loop_var_type_script()
+  var lines =<< trim END
+    vim9script
+    var out: list<string>
+    for y in [10, 'b']
+      var Add = (): any => y * 2
+      try
+        out->add(string(Add()))
+      catch
+        out->add(matchstr(v:exception, 'E\d\+'))
+      endtry
+    endfor
+    assert_equal(['20', 'E1030'], out)
+  END
+  v9.CheckScriptSuccess(lines)
 enddef
 
 def Test_for_loop_unpack()
@@ -3318,7 +4285,12 @@ def Test_for_loop_unpack()
       endfor
   END
   g:listlist = [1, 2, 3]
-  v9.CheckDefExecFailure(lines, 'E1140:', 1)
+  v9.CheckDefExecFailure(lines, 'E1140: :for argument must be a sequence of lists or tuples', 1)
+  unlet g:listlist
+  set ts& sw&
+  unlet $LOOPVAR
+  @r = ''
+  v:errmsg = ''
 enddef
 
 def Test_for_loop_with_try_continue()
@@ -3444,6 +4416,27 @@ def Test_while_loop()
   endwhile
 enddef
 
+" A script-level loop with a closure that is left by an error keeps the
+" variables of each round.  The leak was only detected with ASan.
+def Test_for_loop_closure_script_error()
+  var lines =<< trim END
+    vim9script
+    var fl: list<func>
+    try
+      for y in [0, 1, 10]
+        var v = 'r' .. y
+        fl->add(() => v)
+        if y == 10
+          eval [][1]
+        endif
+      endfor
+    catch /E684:/
+    endtry
+    assert_equal(['r0', 'r1', 'r10'], fl->mapnew((_, F) => F()))
+  END
+  v9.CheckScriptSuccess(lines)
+enddef
+
 def Test_while_loop_in_script()
   var lines =<< trim END
       vim9script
@@ -3460,20 +4453,20 @@ def Test_while_loop_in_script()
 enddef
 
 def Test_while_loop_fails()
-  v9.CheckDefFailure(['while xxx'], 'E1001:')
-  v9.CheckDefFailure(['endwhile'], 'E588:')
-  v9.CheckDefFailure(['continue'], 'E586:')
-  v9.CheckDefFailure(['if true', 'continue'], 'E586:')
-  v9.CheckDefFailure(['break'], 'E587:')
-  v9.CheckDefFailure(['if true', 'break'], 'E587:')
-  v9.CheckDefFailure(['while 1', 'echo 3'], 'E170:')
+  v9.CheckDefFailure(['while xxx'], 'E1001: Variable not found: xxx')
+  v9.CheckDefFailure(['endwhile'], 'E588: :endwhile without :while')
+  v9.CheckDefFailure(['continue'], 'E586: :continue without :while or :for')
+  v9.CheckDefFailure(['if true', 'continue'], 'E586: :continue without :while or :for')
+  v9.CheckDefFailure(['break'], 'E587: :break without :while or :for')
+  v9.CheckDefFailure(['if true', 'break'], 'E587: :break without :while or :for')
+  v9.CheckDefFailure(['while 1', 'echo 3'], 'E170: Missing :endwhile')
 
   var lines =<< trim END
       var s = ''
       while s = ''
       endwhile
   END
-  v9.CheckDefFailure(lines, 'E488:')
+  v9.CheckDefFailure(lines, 'E488: Trailing characters:  = ''''')
 enddef
 
 def Test_interrupt_loop()
@@ -4066,7 +5059,7 @@ def Test_vim9_comment_not_compiled()
   v9.CheckScriptFailure([
       'vim9script',
       'var $VARIABLE = "text"',
-      ], 'E1016: Cannot declare an environment variable:')
+      ], 'E1000: Cannot declare an environment variable:')
 
   v9.CheckScriptFailure([
       'vim9script',
@@ -4800,6 +5793,25 @@ def Test_white_space_after_command()
     e#
   END
   v9.CheckDefAndScriptFailure(lines, 'E1144:', 1)
+
+  lines =<< trim END
+    vimgrep<pat< %
+  END
+  v9.CheckDefAndScriptFailure(lines, 'E1144:', 1)
+  lines =<< trim END
+    python3<<EOF
+    EOF
+  END
+  v9.CheckDefAndScriptFailure(lines, 'E1144:', 1)
+  lines =<< trim END
+    :Next<
+  END
+  v9.CheckDefAndScriptFailure(lines, 'E1144:', 1)
+
+  lines =<< trim END
+    Next<
+  END
+  v9.CheckDefAndScriptFailure(lines, 'E1554:', 1)
 enddef
 
 def Test_script_var_gone_when_sourced_twice()
@@ -5470,6 +6482,23 @@ def Test_defer_invalid_func_arg()
   v9.CheckScriptFailure(lines, 'E1001: Variable not found: a', 1)
 enddef
 
+" A deferred function cannot have more than 20 arguments.  Using a func
+" variable wrote past the end of an array (only detected with ASan or
+" valgrind).
+def Test_defer_too_many_args()
+  var lines =<< trim END
+    vim9script
+    def Target(...a: list<any>)
+    enddef
+    def Run()
+      var F: func = Target
+      defer F(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)
+    enddef
+    Run()
+  END
+  v9.CheckScriptFailure(lines, 'E740: Too many arguments for function F', 2)
+enddef
+
 " Test for using defer with a lambda funcref
 def Test_defer_lambda_funcref()
   var lines =<< trim END
@@ -5483,6 +6512,25 @@ def Test_defer_lambda_funcref()
     enddef
     Foo()
     assert_equal('called', lfr_result)
+  END
+  v9.CheckSourceSuccess(lines)
+enddef
+
+" Using defer with a partial made by function(), which has no function
+" pointer, crashed.
+def Test_defer_function_partial()
+  var lines =<< trim END
+      vim9script
+      def Target(...a: list<any>)
+        g:deferred_args = a
+      enddef
+      def Run()
+        var P = function(Target, [1])
+        defer P(2)
+      enddef
+      Run()
+      assert_equal([1, 2], g:deferred_args)
+      unlet g:deferred_args
   END
   v9.CheckSourceSuccess(lines)
 enddef
@@ -5879,7 +6927,7 @@ def Test_if_cond_shortcircuit_skip_indexing()
   lines =<< trim END
     vim9script
     def Foo(): string
-      const t = (false)
+      const t = (false,)
       if false && t[0]
         return 'failed'
       endif
@@ -6218,6 +7266,32 @@ def Test_string_reduce_error_funccal()
 enddef
 
 " Keep this last, it messes up highlighting.
+" :silent! ignores List errors in a :def function and continues with the next
+" command
+def Test_silent_list_errors()
+  var lines =<< trim END
+      vim9script
+      var log: list<string>
+      def F()
+        var l = [1]
+        silent! var x = l[9]
+        log->add('index')
+        silent! l[9] = 1
+        log->add('store')
+        silent! unlet l[9]
+        log->add('unlet')
+        silent! remove(l, 9)
+        log->add('remove')
+        silent! var [a, b] = l
+        log->add('unpack')
+        log->add(string(l))
+      enddef
+      F()
+      assert_equal(['index', 'store', 'unlet', 'remove', 'unpack', '[1]'], log)
+  END
+  v9.CheckScriptSuccess(lines)
+enddef
+
 def Test_substitute_cmd()
   new
   setline(1, 'something')
@@ -6236,6 +7310,174 @@ def Test_substitute_cmd()
   END
   writefile(lines, 'Xvim9lines', 'D')
   source Xvim9lines
+enddef
+
+" Closures created in a :def loop that is left early keep the values of their
+" own iteration.
+def Test_for_loop_closure_leave_loop()
+  var lines =<< trim END
+    vim9script
+    def ReturnInLoop(): list<func>
+      var fl: list<func>
+      for i in range(4)
+        var v = 'v' .. i
+        fl->add(() => v)
+        if i == 2
+          return fl
+        endif
+      endfor
+      return fl
+    enddef
+    assert_equal(['v0', 'v1', 'v2'], ReturnInLoop()->mapnew((_, F) => F()))
+
+    def BreakNested(): list<func>
+      var fl: list<func>
+      for i in range(3)
+        var a = 'a' .. i
+        while true
+          var b = 'b' .. i
+          fl->add(() => a .. b)
+          break
+        endwhile
+        if i == 1
+          break
+        endif
+      endfor
+      return fl
+    enddef
+    assert_equal(['a0b0', 'a1b1'], BreakNested()->mapnew((_, F) => F()))
+
+    # two closures in one iteration share the variable
+    def TwoClosures(): list<string>
+      var fl: list<func>
+      for i in range(2)
+        var v = 'v' .. i
+        fl->add(() => v)
+        fl->add(() => {
+          v ..= '!'
+          return v
+        })
+      endfor
+      return [fl[1](), fl[0](), fl[3](), fl[2]()]
+    enddef
+    assert_equal(['v0!', 'v0!', 'v1!', 'v1!'], TwoClosures())
+
+    # a closure only referenced from a List declared in the loop
+    def InLoopList(): list<string>
+      var r: list<string>
+      for i in range(3)
+        var v = 'v' .. i
+        var keep = [() => v]
+        r->add(keep[0]())
+      endfor
+      return r
+    enddef
+    assert_equal(['v0', 'v1', 'v2'], InLoopList())
+  END
+  v9.CheckSourceSuccess(lines)
+enddef
+
+" :break and :continue inside a :finally clause, without a pending exception.
+def Test_break_continue_in_finally()
+  var lines =<< trim END
+      VAR r = []
+      for i in range(3)
+        try
+          call add(r, 't' .. i)
+        finally
+          call add(r, 'f' .. i)
+          if i == 1
+            break
+          endif
+        endtry
+        call add(r, 'a' .. i)
+      endfor
+      call assert_equal(['t0', 'f0', 'a0', 't1', 'f1'], r)
+
+      LET r = []
+      for i in range(2)
+        try
+          call add(r, 't' .. i)
+        finally
+          call add(r, 'f' .. i)
+          continue
+        endtry
+      endfor
+      call assert_equal(['t0', 'f0', 't1', 'f1'], r)
+
+      LET r = []
+      for i in range(2)
+        try
+          try
+            break
+          finally
+            call add(r, 'inner')
+          endtry
+        finally
+          call add(r, 'outer')
+        endtry
+      endfor
+      call assert_equal(['inner', 'outer'], r)
+  END
+  v9.CheckSourceLegacyAndVim9Success(lines)
+enddef
+
+" Loop variables with a scope prefix, a read-only and a locked variable.
+def Test_for_loop_scoped_target()
+  var lines =<< trim END
+      for g:for_g in [1, 2]
+      endfor
+      assert_equal(2, g:for_g)
+      for b:for_b in ['a', 'b']
+      endfor
+      assert_equal('b', b:for_b)
+      for w:for_w in [3, 4]
+      endfor
+      assert_equal(4, w:for_w)
+      for t:for_t in [5, 6]
+      endfor
+      assert_equal(6, t:for_t)
+      for v:errmsg in ['x', 'y']
+      endfor
+      assert_equal('y', v:errmsg)
+      v:errmsg = ''
+      unlet g:for_g b:for_b w:for_w t:for_t
+  END
+  v9.CheckSourceDefAndScriptSuccess(lines)
+
+  v9.CheckSourceDefExecAndScriptFailure(['for v:version in [1]', 'endfor'],
+      'E46: Cannot change read-only variable "v:version"', 1)
+
+  g:for_locked = 0
+  lockvar g:for_locked
+  v9.CheckSourceDefExecFailure(['for g:for_locked in [1]', 'endfor'],
+      'E741: Value is locked: for_locked', 1)
+  v9.CheckSourceFailure(['vim9script', 'for g:for_locked in [1]', 'endfor'],
+      'E741: Value is locked: g:for_locked', 2)
+  assert_equal(0, g:for_locked)
+  unlockvar g:for_locked
+  unlet g:for_locked
+enddef
+
+" At script level the nesting of :for and :while is limited by the condition
+" stack, not by the limit of a compiled function.
+def Test_for_loop_nesting_script_level()
+  var lines = ['vim9script', 'var n = 0']
+  for i in range(12)
+    lines += [repeat(' ', i) .. $'for v{i} in [1]']
+  endfor
+  lines += ['n += 1']
+  for i in range(11, 0, -1)
+    lines += [repeat(' ', i) .. 'endfor']
+  endfor
+  lines += ['assert_equal(1, n)']
+  v9.CheckSourceSuccess(lines)
+
+  lines = ['vim9script']
+  for i in range(51)
+    lines += [$'for v{i} in [1]']
+  endfor
+  v9.CheckSourceFailure(lines, 'E585: :while/:for nesting too deep', 52)
 enddef
 
 " vim: ts=8 sw=2 sts=2 expandtab tw=80 fdm=marker

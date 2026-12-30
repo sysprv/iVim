@@ -307,6 +307,14 @@ set_tuple_union_type_on_stack(type_T *type1, type_T *type2, cctx_T *cctx)
     // The concatenated tuple has the union of types from both the tuples
     garray_T	tuple_types_ga;
 
+    // When the number of items in one of the tuples is not known, then the
+    // item types of the resulting tuple are not known either.
+    if (type1->tt_argcount < 0 || type2->tt_argcount < 0)
+    {
+	set_type_on_stack(cctx, &t_tuple_any, 0);
+	return OK;
+    }
+
     ga_init2(&tuple_types_ga, sizeof(type_T *), 10);
 
     if (type1->tt_argcount > 0)
@@ -317,7 +325,8 @@ set_tuple_union_type_on_stack(type_T *type1, type_T *type2, cctx_T *cctx)
     type_T *new_tuple_type = get_tuple_type(&tuple_types_ga,
 							cctx->ctx_type_list);
     // result inherits the variadic flag from the operands
-    new_tuple_type->tt_flags |= (type1->tt_flags & TTFLAG_VARARGS)
+    if ((new_tuple_type->tt_flags & TTFLAG_STATIC) == 0)
+	new_tuple_type->tt_flags |= (type1->tt_flags & TTFLAG_VARARGS)
 					| (type2->tt_flags & TTFLAG_VARARGS);
 
     // set the type on the stack for the resulting tuple
@@ -1517,7 +1526,11 @@ generate_NEWTUPLE(cctx_T *cctx, int count, int use_null)
 	return FAIL;
     }
 
-    type = get_tuple_type(&tuple_types_ga, cctx->ctx_type_list);
+    // An empty tuple can be used for any tuple type.
+    if (count == 0)
+	type = &t_tuple_empty;
+    else
+	type = get_tuple_type(&tuple_types_ga, cctx->ctx_type_list);
     decl_type = &t_tuple_any;
 
     ga_clear(&tuple_types_ga);
@@ -1918,6 +1931,7 @@ generate_LISTAPPEND(cctx_T *cctx)
     type_T	*list_type;
     type_T	*item_type;
     type_T	*expected;
+    type2_T	*typep;
 
     // Caller already checked that list_type is a list.
     // For checking the item type we use the declared type of the list and the
@@ -1929,11 +1943,29 @@ generate_LISTAPPEND(cctx_T *cctx)
     expected = list_type->tt_member;
     if (need_type(item_type, expected, 0, -1, 0, cctx, FALSE, FALSE) == FAIL)
 	return FAIL;
+    // a runtime type check changes the type
+    item_type = get_type_on_stack(cctx, 0);
 
     if (generate_instr(cctx, ISN_LISTAPPEND) == NULL)
 	return FAIL;
 
     --cctx->ctx_type_stack.ga_len;	    // drop the argument
+
+    // Appending an item to a List variable may change the variable type.
+    // e.g. after adding a string to [1, 2] the current type is no longer
+    // list<number>.  Update the type if it changed.
+    typep = ((type2_T *)cctx->ctx_type_stack.ga_data)
+					    + cctx->ctx_type_stack.ga_len - 1;
+    if (typep->type_curr->tt_type == VAR_LIST
+	    && typep->type_curr->tt_member != NULL
+	    && !equal_type(typep->type_curr->tt_member, item_type, 0))
+    {
+	type_T	*member;
+
+	common_type(typep->type_curr->tt_member, item_type, &member,
+							cctx->ctx_type_list);
+	typep->type_curr = get_list_type(member, cctx->ctx_type_list);
+    }
     return OK;
 }
 
@@ -2091,6 +2123,15 @@ generate_CALL(
 	isn->isn_arg.mfunc->cmf_idx = mi;
 	isn->isn_arg.mfunc->cmf_argcount = argcount;
 	isn->isn_arg.mfunc->cmf_is_super = is_super;
+	// For a generic method "ufunc" has the type arguments, the method of
+	// the object class is created with the same type arguments when
+	// called.
+	isn->isn_arg.mfunc->cmf_ufunc = NULL;
+	if (ufunc != cl->class_obj_methods[mi])
+	    isn->isn_arg.mfunc->cmf_ufunc = ufunc;
+	isn->isn_arg.mfunc->cmf_cache_cl = NULL;
+	isn->isn_arg.mfunc->cmf_cache_generic = NULL;
+	isn->isn_arg.mfunc->cmf_cache_ufunc = NULL;
     }
     else if (isn->isn_type == ISN_DCALL)
     {
@@ -2866,6 +2907,7 @@ delete_instr(isn_T *isn)
 	    {
 		cmfunc_T  *mfunc = isn->isn_arg.mfunc;
 		class_unref(mfunc->cmf_itf);
+		class_unref(mfunc->cmf_cache_cl);
 		vim_free(mfunc);
 	    }
 	    break;

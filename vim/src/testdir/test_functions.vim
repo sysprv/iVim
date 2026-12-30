@@ -399,6 +399,12 @@ func Test_strptime()
   endif
 endfunc
 
+func Test_repeat_overflow()
+  call assert_fails("call repeat('abcdef', 715827883)", 'E1510:')
+  call assert_fails("call repeat('ab', 4294967297)", 'E1510:')
+  call assert_fails('call repeat([1, 2, 3, 4, 5, 6], 715827883)', 'E1510:')
+endfunc
+
 func Test_resolve_unix()
   CheckUnix
 
@@ -1086,24 +1092,32 @@ func Test_append()
   " Using $ instead of '$' must give an error
   call assert_fails("call append($, 'foobar')", 'E116:')
 
-  call assert_fails("call append({}, '')", ['E728:', 'E728:'])
+  let ret = 0
+  call assert_fails("let ret = append({}, '')", ['E728:', 'E728:'])
+  call assert_equal(1, ret)
 endfunc
 
 " Test for setline()
 func Test_setline()
   new
-  call setline(0, ["foo"])
-  call setline(0, [])
-  call setline(0, test_null_list())
-  call setline(1, ["bar"])
-  call setline(1, [])
-  call setline(1, test_null_list())
-  call setline(2, [])
-  call setline(2, test_null_list())
-  call setline(3, [])
-  call setline(3, test_null_list())
-  call setline(2, ["baz"])
+  " 0 is not a valid line number, so setline() returns 1
+  call assert_equal(1, setline(0, ["foo"]))
+  call assert_equal(1, setline(0, []))
+  call assert_equal(1, setline(0, test_null_list()))
+
+  call assert_equal(0, setline(1, ["bar"]))
+  call assert_equal(0, setline(1, []))
+  call assert_equal(0, setline(1, test_null_list()))
+  call assert_equal(0, setline(2, []))
+  call assert_equal(0, setline(2, test_null_list()))
+  call assert_equal(0, setline(3, []))
+  call assert_equal(0, setline(3, test_null_list()))
+  call assert_equal(0, setline(2, ["baz"]))
   call assert_equal(['bar', 'baz'], getline(1, '$'))
+
+  let ret = 0
+  call assert_fails("let ret = setline({}, '')", ['E728:', 'E728:'])
+  call assert_equal(1, ret)
   bw!
 endfunc
 
@@ -1280,6 +1294,33 @@ func Test_match_list_changed_while_matching()
   unlet g:mlist g:removed
 endfunc
 
+" Same, but the string() method unlocks the list first.
+func Test_match_list_unlocked_while_matching()
+  let lines =<< trim END
+    vim9script
+    class C
+      def string(): string
+        if !g:removed
+          g:removed = true
+          unlockvar g:mlist
+          remove(g:mlist, 0)
+        endif
+        return 'nostring'
+      enddef
+    endclass
+    g:mlist = [C.new(), C.new(), C.new()]
+  END
+  call writefile(lines, 'Xmatchunlock.vim', 'D')
+  source Xmatchunlock.vim
+  let g:removed = v:false
+  call assert_fails('call match(g:mlist, "xyz")', 'E742:')
+  call assert_equal(3, len(g:mlist))
+  let g:removed = v:false
+  call assert_fails('call matchstr(g:mlist, "xyz")', 'E742:')
+  call assert_equal(3, len(g:mlist))
+  unlet g:mlist g:removed
+endfunc
+
 " Same for join() and string().
 func Test_join_list_changed_while_stringified()
   let lines =<< trim END
@@ -1302,6 +1343,33 @@ func Test_join_list_changed_while_stringified()
   call assert_equal(3, len(g:jlist))
   let g:removed = v:false
   call assert_fails('call string(g:jlist)', 'E741:')
+  call assert_equal(3, len(g:jlist))
+  unlet g:jlist g:removed
+endfunc
+
+" Same, but the string() method unlocks the list first.
+func Test_join_list_unlocked_while_stringified()
+  let lines =<< trim END
+    vim9script
+    class C
+      def string(): string
+        if !g:removed
+          g:removed = true
+          unlockvar g:jlist
+          remove(g:jlist, 0)
+        endif
+        return 'nostring'
+      enddef
+    endclass
+    g:jlist = [C.new(), C.new(), C.new()]
+  END
+  call writefile(lines, 'Xjoinunlock.vim', 'D')
+  source Xjoinunlock.vim
+  let g:removed = v:false
+  call assert_fails('call join(g:jlist, ",")', 'E742:')
+  call assert_equal(3, len(g:jlist))
+  let g:removed = v:false
+  call assert_fails('call string(g:jlist)', 'E742:')
   call assert_equal(3, len(g:jlist))
   unlet g:jlist g:removed
 endfunc
@@ -1330,6 +1398,95 @@ func Test_dict_changed_while_stringified()
   call assert_fails('call string(g:d)', 'E741:')
   call assert_equal(3, len(g:d))
   unlet g:d g:removed
+endfunc
+
+" Same, but the string() method unlocks the dict first.
+func Test_dict_unlocked_while_stringified()
+  let lines =<< trim END
+    vim9script
+    class C
+      def string(): string
+        if !g:removed
+          g:removed = true
+          unlockvar g:d
+          for k in keys(g:d)
+            remove(g:d, k)
+          endfor
+        endif
+        return 'nostring'
+      enddef
+    endclass
+    g:d = {'a': C.new(), 'b': C.new(), 'c': C.new()}
+  END
+  call writefile(lines, 'Xdictunlock.vim', 'D')
+  let g:removed = v:false
+  source Xdictunlock.vim
+  call assert_fails('call string(g:d)', 'E742:')
+  call assert_equal(3, len(g:d))
+  call assert_equal(0, islocked('g:d'))
+  unlet g:d g:removed
+endfunc
+
+" The string() method of an object item replaces the Dict, List or Tuple that
+" is being converted to a string, or the variable holding it.  This used
+" freed memory, which is only reliably detected with valgrind or ASan.
+func Test_container_replaced_while_stringified()
+  let lines =<< trim END
+    vim9script
+    class A
+      def string(): string
+        g:d.a = 0
+        return 'A'
+      enddef
+    endclass
+    g:d = {a: {o: A.new()}}
+    for i in range(20)
+      g:d.a['k' .. i] = [i]
+    endfor
+    var s = string(g:d)
+    assert_match("^{'a': {", s)
+    assert_match("'o': A", s)
+    assert_equal({a: 0}, g:d)
+  END
+  call v9.CheckSourceSuccess(lines)
+
+  " ":let" lists the variable while the method replaces it
+  let lines =<< trim END
+    vim9script
+    class A
+      def string(): string
+        g:d = 0
+        return 'A'
+      enddef
+    endclass
+    g:d = {o: A.new()}
+    for i in range(20)
+      g:d['k' .. i] = [i]
+    endfor
+    var listing = execute('legacy let g:')
+    assert_match("'o': A", listing)
+    assert_equal(0, g:d)
+  END
+  call v9.CheckSourceSuccess(lines)
+
+  " a List and a Tuple in a List
+  let lines =<< trim END
+    vim9script
+    class A
+      def string(): string
+        g:l[0] = 0
+        return 'A'
+      enddef
+    endclass
+    g:l = [[A.new()] + range(20)]
+    assert_match('^\[\[A, 0, 1, 2', string(g:l))
+    assert_equal([0], g:l)
+    g:l = [(A.new(), 1, 2, 3)]
+    assert_equal('[(A, 1, 2, 3)]', string(g:l))
+    assert_equal([0], g:l)
+  END
+  call v9.CheckSourceSuccess(lines)
+  unlet g:d g:l
 endfunc
 
 " Test for matchstrlist()
@@ -2308,12 +2465,404 @@ func Test_executable_single_character_dir()
   let $PATH = save_path
 endfunc
 
+func Test_executable_pathext_search()
+  CheckMSWindows
+
+  let save_path = $PATH
+  let save_pathext = $PATHEXT
+  let save_shell = &shell
+  call mkdir('Xexepath', 'R')
+  call mkdir('Xexepath/first')
+  call mkdir('Xexepath/second')
+  let first = fnamemodify('Xexepath/first', ':p')->substitute('\\', '/', 'g')
+        \ ->substitute('/$', '', '')
+  let second = fnamemodify('Xexepath/second', ':p')->substitute('\\', '/', 'g')
+        \ ->substitute('/$', '', '')
+  try
+    let &shell = 'cmd.exe'
+    let $PATH = first .. ';' .. second
+    let $PATHEXT = '.EXE;.CMD;.BAT'
+    call writefile([], first .. '/Xcommand.cmd')
+    call writefile([], second .. '/Xcommand.exe')
+    " The directory order takes precedence over the extension order.
+    call assert_equal(1, executable('Xcommand'))
+    call assert_equal(first .. '/Xcommand.cmd',
+          \ exepath('Xcommand')->substitute('\\', '/', 'g'))
+    call writefile([], first .. '/Xcommand.exe')
+    call assert_equal(first .. '/Xcommand.exe',
+          \ exepath('Xcommand')->substitute('\\', '/', 'g'))
+    let $PATHEXT = '.CMD;.EXE;.BAT'
+    call assert_equal(first .. '/Xcommand.cmd',
+          \ exepath('Xcommand')->substitute('\\', '/', 'g'))
+
+    " A matching prefix is not sufficient: the full candidate must exist.
+    call writefile([], first .. '/Xmissing-other.exe')
+    call assert_equal(0, executable('Xmissing'))
+    call assert_equal('', exepath('Xmissing'))
+    call mkdir(first .. '/Xdirectory.exe')
+    call assert_equal(0, executable('Xdirectory'))
+
+    " Absolute names, empty PATH entries and missing directories still work.
+    call assert_equal(1, executable(first .. '/Xcommand'))
+    let $PATH = first .. '/missing;;' .. first .. ';'
+    let $PATHEXT = ';.EXE;;.CMD;.BAT;'
+    call assert_equal(1, executable('Xcommand'))
+    call assert_equal(1, executable('Xcommand.cmd'))
+    let $PATHEXT = '.CMD'
+    call assert_equal(1, executable('Xcommand'))
+    call assert_equal(0, executable('Xmissing'))
+    " Unusual suffixes still use the original candidate checks.
+    call writefile([], first .. '/Xcustomcommand.foo.bar')
+    let $PATHEXT = '.EXE;.CMD;.BAT;.foo.bar'
+    call assert_equal(1, executable('Xcustomcommand'))
+  finally
+    let $PATH = save_path
+    let $PATHEXT = save_pathext
+    let &shell = save_shell
+  endtry
+endfunc
+
+func Test_executable_pathext_changes()
+  CheckMSWindows
+
+  let save_path = $PATH
+  let save_pathext = $PATHEXT
+  let save_shell = &shell
+  call mkdir('Xexechange', 'R')
+  try
+    let &shell = 'cmd.exe'
+    let $PATH = fnamemodify('Xexechange', ':p')
+    let $PATHEXT = '.EXE;.CMD;.BAT'
+    call assert_equal(0, executable('Xchanging'))
+    call writefile([], 'Xexechange/Xchanging.cmd')
+    call assert_equal(1, executable('Xchanging'))
+    call delete('Xexechange/Xchanging.cmd')
+    call assert_equal(0, executable('Xchanging'))
+    call assert_equal('', exepath('Xchanging'))
+
+    call writefile([], 'Xexechange/Xextensionless')
+    let $PATHEXT = '.;.EXE;.CMD;.BAT'
+    call assert_equal(1, executable('Xextensionless'))
+    " A "." in $PATHEXT skips the prefix search, so device names still work.
+    call assert_equal(1, executable('nul'))
+    let $PATHEXT = '.EXE;.CMD;.BAT'
+    let &shell = 'sh'
+    call assert_equal(1, executable('Xextensionless'))
+  finally
+    let $PATH = save_path
+    let $PATHEXT = save_pathext
+    let &shell = save_shell
+  endtry
+endfunc
+
+func Test_executable_pathext_names()
+  CheckMSWindows
+
+  let save_path = $PATH
+  let save_pathext = $PATHEXT
+  let save_shell = &shell
+  call mkdir('Xexenames', 'R')
+  try
+    let &shell = 'cmd.exe'
+    let $PATH = fnamemodify('Xexenames', ':p')
+    let $PATHEXT = '.EXE;.CMD;.BAT'
+    call writefile([], 'Xexenames/X日本語.cmd')
+    call assert_equal(1, executable('X日本語'))
+    call assert_equal(0, executable('X存在しない'))
+    call mkdir('Xexenames/日本語')
+    call writefile([], 'Xexenames/日本語/Xcommand.cmd')
+    call assert_equal(1, executable('Xexenames/日本語/Xcommand'))
+    call writefile([], 'Xexenames/Xlong-executable-name.cmd')
+    let shortname = fnamemodify('Xexenames/Xlong-executable-name.cmd', ':8:t:r')
+    call assert_equal(1, executable(shortname))
+    " Wildcard characters in the argument must not select another file.
+    call assert_equal(0, executable('Xlong*'))
+    call assert_equal(0, executable('Xlong?'))
+  finally
+    let $PATH = save_path
+    let $PATHEXT = save_pathext
+    let &shell = save_shell
+  endtry
+endfunc
+
 func Test_hostname()
   let hostname_vim = hostname()
   if has('unix')
     let hostname_system = systemlist('uname -n')[0]
     call assert_equal(hostname_vim, hostname_system)
   endif
+endfunc
+
+func Test_getinfo()
+  call assert_equal({'name': 'strlen', 'kind': 'builtin', 'available': v:true,
+        \ 'minargs': 1, 'maxargs': 1, 'method': 1,
+        \ 'args': [{'name': 'string', 'types': ['string', 'number']}],
+        \ 'returns': 'number'},
+        \ getinfo('function', 'strlen'))
+
+  " No arguments, no argument checks and not usable as a method.
+  call assert_equal({'name': 'argidx', 'kind': 'builtin', 'available': v:true,
+        \ 'minargs': 0, 'maxargs': 0, 'method': 0, 'args': [],
+        \ 'returns': 'number'},
+        \ getinfo('function', 'argidx'))
+
+  " An argument that accepts several types, and one that is checked against
+  " another argument.
+  let info = getinfo('function', 'get')
+  call assert_equal([2, 3, 1], [info.minargs, info.maxargs, info.method])
+  call assert_equal(['blob', 'list<any>', 'tuple<any>', 'dict<any>', 'func'],
+        \ info.args[0].types)
+  call assert_equal(['string', 'number'], info.args[1].types)
+  call assert_equal(['any'], info.args[2].types)
+  call assert_equal('any', info.returns)
+  call assert_equal(['any'], getinfo('function', 'extend').args[1].types)
+
+  " The base of a method call is the second argument.
+  call assert_equal(2, getinfo('function', 'append').method)
+
+  " No maximum number of arguments: the last item is for the rest.
+  let info = getinfo('function', 'instanceof')
+  call assert_equal(-1, info.maxargs)
+  call assert_equal([{'name': 'object', 'types': ['object<any>']},
+        \ {'name': 'class', 'types': ['class']}], info.args)
+
+  " The names of the arguments as in the help.  An argument the help does not
+  " name has none, also the ones after the first value of printf().
+  call assert_equal(['lnum', 'col', 'off'],
+        \ getinfo('function', 'cursor').args->map('v:val.name'))
+  call assert_equal(['expr1', 'expr2'],
+        \ getinfo('function', 'and').args->map('v:val.name'))
+  let info = getinfo('function', 'getreg')
+  call assert_equal(['regname', 'list'], [info.args[0].name, info.args[2].name])
+  call assert_false(has_key(info.args[1], 'name'))
+  let info = getinfo('function', 'printf')
+  call assert_equal(['fmt', 'expr1'], [info.args[0].name, info.args[1].name])
+  call assert_false(has_key(info.args[2], 'name'))
+  call assert_false(has_key(info.args[18], 'name'))
+
+  " The type depends on the number of arguments, and no value at all.
+  call assert_equal('any', getinfo('function', 'getline').returns)
+  call assert_equal('void', getinfo('function', 'bufload').returns)
+
+  " The type returned for arguments of the given types, or that number of
+  " arguments.  Missing required arguments are "any".
+  let Types = {types ->
+        \ getinfo('function', 'sort', {'argtypes': types}).returns}
+  call assert_equal('list<number>', Types(['list<number>']))
+  call assert_equal('any', Types([]))
+  let Types = {f, types -> getinfo('function', f, {'argtypes': types}).returns}
+  call assert_equal('list<string>', Types('values', ['dict<string>']))
+  call assert_equal('number', Types('remove', ['list<number>', 'number']))
+  call assert_equal('list<number>',
+        \ Types('remove', ['list<number>', 'number', 'number']))
+  call assert_equal('string', Types('getline', ['number']))
+  call assert_equal('list<string>', Types('getline', ['number', 'string']))
+  call assert_equal('number', Types('get', ['blob']))
+  call assert_equal('number', Types('strlen', ['string']))
+  call assert_equal(getinfo('function', 'strlen'),
+        \ getinfo('function', 'strlen', {'argtypes': ['string']}))
+  call assert_equal(getinfo('function', 'strlen'),
+        \ getinfo('function', 'strlen', {}))
+  call assert_equal({},
+        \ getinfo('function', 'nosuchfunction', {'argtypes': ['x']}))
+  call assert_fails("call Types('strlen', ['string', 'string'])", 'E118:')
+  call assert_fails("call Types('strlen', ['nosuchtype'])", 'E1010:')
+  call assert_fails("call Types('strlen', ['string x'])", 'E1010:')
+  call assert_fails("call getinfo('function', 'strlen', {'argtypes': 'x'})",
+        \ 'E475: Invalid argument: argtypes')
+  call assert_fails("call getinfo('function', 'strlen', {'vim9': 1})",
+        \ 'E475: Invalid argument: vim9')
+  call assert_fails("call getinfo('function', 'strlen', {'other': 1})",
+        \ 'E475: Invalid argument: other')
+  call assert_fails("call getinfo('vimvar', 'v:count', {'argtypes': []})",
+        \ 'E475: Invalid argument: argtypes')
+  call assert_fails("call getinfo('function', 'strlen', 'string')", 'E1206:')
+
+  " An unknown kind, and a name that is not a function.
+  call assert_fails("call getinfo('variable', 'v:count')",
+        \ 'E475: Invalid argument: variable')
+  call assert_fails("call getinfo('', 'strlen')", 'E475: Invalid argument:')
+  call assert_fails("call getinfo('function')", 'E119:')
+  call assert_equal({}, getinfo('function', 'nosuchfunction'))
+  call assert_equal({}, getinfo('function', ''))
+
+  " A user defined function, a script-local one also by its <SNR> name.
+  func s:Legacy(a, b = 2, ...) abort range dict
+  endfunc
+  let info = getinfo('function', 's:Legacy')
+  let sid = str2nr(matchstr(expand('<SID>'), '\d\+'))
+  call assert_equal({'name': printf('<SNR>%d_Legacy', sid), 'kind': 'function',
+        \ 'available': v:true,
+        \ 'args': [{'name': 'a', 'type': 'any'},
+        \ {'name': 'b', 'type': 'any', 'default': '2'}],
+        \ 'varargs': {'name': '', 'type': 'list<any>'}, 'returns': 'any',
+        \ 'abort': v:true, 'range': v:true, 'dict': v:true, 'closure': v:false,
+        \ 'sid': sid, 'lnum': info.lnum}, info)
+  call assert_true(info.lnum > 0)
+  call assert_equal(info,
+        \ getinfo('function', printf('<SNR>%d_Legacy', sid)))
+  def g:Def9(x: number, y: string = 'a', ...rest: list<string>): string
+    return ''
+  enddef
+  let info = getinfo('function', 'g:Def9')
+  call assert_equal(['Def9', 'def', 'string'],
+        \ [info.name, info.kind, info.returns])
+  call assert_equal([{'name': 'x', 'type': 'number'},
+        \ {'name': 'y', 'type': 'string', 'default': "'a'"}], info.args)
+  call assert_equal({'name': 'rest', 'type': 'list<string>'}, info.varargs)
+  call assert_equal([v:false, v:false], [info.abort, info.range])
+  call assert_false(has_key(getinfo('function', 'Test_getinfo'), 'varargs'))
+  call assert_equal('any', getinfo('function', 'Test_getinfo').returns)
+  " A builtin function with the same name is found first.
+  call assert_equal('builtin', getinfo('function', 'strlen').kind)
+  call assert_equal({}, getinfo('function', 'g:Def9 x'))
+  delfunc s:Legacy
+  delfunc g:Def9
+
+  " A builtin function that is not implemented in this Vim.
+  let info = getinfo('function', 'mzeval')
+  call assert_equal('mzeval', info.name)
+  call assert_equal(exists('*mzeval') ? v:true : v:false, info.available)
+
+  " A predefined Vim variable: its declared type and how it can be used.
+  call assert_equal({'name': 'v:count', 'available': v:true, 'type': 'number',
+        \ 'readonly': v:true, 'compat': v:true},
+        \ getinfo('vimvar', 'v:count'))
+  let info = getinfo('vimvar', 'v:lnum')
+  call assert_equal([v:false, v:false], [info.readonly, info.compat])
+  call assert_equal('list<string>', getinfo('vimvar', 'v:errors').type)
+  call assert_equal('bool', getinfo('vimvar', 'v:true').type)
+  call assert_equal('dict<any>', getinfo('vimvar', 'v:event').type)
+  call assert_equal({}, getinfo('vimvar', 'v:nosuchvariable'))
+  call assert_equal({}, getinfo('vimvar', 'v:'))
+  " The "v:" is required.
+  call assert_equal({}, getinfo('vimvar', 'count'))
+
+  " An Ex command, also by an abbreviation, with the attributes of :command.
+  call assert_equal({'name': 'substitute', 'kind': 'builtin',
+        \ 'available': v:true, 'nargs': '*', 'range': '.', 'count': -1,
+        \ 'bang': v:false, 'bar': v:false, 'register': v:false,
+        \ 'addr': 'lines'}, getinfo('command', 's'))
+  let info = getinfo('command', 'write')
+  call assert_equal(['%', '?', v:true, v:true],
+        \ [info.range, info.nargs, info.bang, info.bar])
+  let info = getinfo('command', 'delete')
+  call assert_equal([0, v:true, 'none'],
+        \ [info.count, info.register, getinfo('command', 'echo').addr])
+  let info = getinfo('command', 'echo')
+  call assert_equal(['', -1], [info.range, info.count])
+  let info = getinfo('command', 'bo')
+  call assert_equal(['botright', 'modifier'], [info.name, info.kind])
+  let info = getinfo('command', '2match')
+  call assert_equal(['match', 'other'], [info.name, info.addr])
+  call assert_equal({}, getinfo('command', '3buffer'))
+  " A command that is not implemented in this Vim.
+  call assert_equal(has('printer') ? v:true : v:false,
+        \ getinfo('command', 'hardcopy').available)
+  " The context: an abbreviation is not accepted in Vim9 script and some
+  " commands do not exist there.
+  call assert_equal('while', getinfo('command', 'whi').name)
+  call assert_equal('while', getinfo('command', 'whi', {'vim9': v:false}).name)
+  call assert_equal({}, getinfo('command', 'whi', {'vim9': v:true}))
+  call assert_equal('while',
+        \ getinfo('command', 'while', {'vim9': v:true}).name)
+  call assert_equal('append', getinfo('command', 'append').name)
+  call assert_equal({}, getinfo('command', 'append', {'vim9': v:true}))
+  call assert_equal({}, getinfo('command', 'nosuchcommand'))
+  call assert_equal({}, getinfo('command', 's garbage'))
+  call assert_equal({}, getinfo('command', ''))
+
+  command! -nargs=1 -range=% -bang -bar -register -complete=file MyCmd echo 1
+  let info = getinfo('command', 'MyCmd')
+  let sid = str2nr(matchstr(expand('<SID>'), '\d\+'))
+  call assert_equal({'name': 'MyCmd', 'kind': 'user', 'available': v:true,
+        \ 'nargs': '1', 'range': '%', 'count': -1, 'bang': v:true,
+        \ 'bar': v:true, 'register': v:true, 'addr': 'lines',
+        \ 'buffer': v:false, 'complete': 'file', 'definition': 'echo 1',
+        \ 'sid': sid, 'lnum': info.lnum}, info)
+  call assert_true(info.lnum > 0)
+  command! -buffer -nargs=* -count=5 -addr=buffers MyBufCmd echo 2
+  let info = getinfo('command', 'MyBufCmd')
+  call assert_equal(['*', 5, '.', 'buffers', v:true, ''],
+        \ [info.nargs, info.count, info.range, info.addr, info.buffer,
+        \ info.complete])
+  command! -nargs=+ -complete=custom,MyCompl MyCustom echo 3
+  call assert_equal('custom,MyCompl', getinfo('command', 'MyCustom').complete)
+  " "range" is always a String and "count" always a Number.
+  command! MyRangeNone echo 4
+  command! -range MyRangeLine echo 5
+  command! -range=3 MyRangeCount echo 6
+  command! -count MyCount echo 7
+  call assert_equal([['', -1], ['.', -1], ['3', -1], ['.', 0]],
+        \ ['MyRangeNone', 'MyRangeLine', 'MyRangeCount', 'MyCount']
+        \ ->map({_, c -> [getinfo('command', c).range,
+        \                 getinfo('command', c).count]}))
+  " An ambiguous abbreviation.
+  call assert_equal({}, getinfo('command', 'My'))
+  delcommand MyCmd
+  delcommand MyBufCmd
+  delcommand MyCustom
+  delcommand MyRangeNone
+  delcommand MyRangeLine
+  delcommand MyRangeCount
+  delcommand MyCount
+
+  " An option, also by the short name and one that is hidden.
+  call assert_equal({'name': 'textwidth', 'shortname': 'tw',
+        \ 'available': v:true, 'type': 'number', 'scope': 'buffer',
+        \ 'default': 0}, getinfo('option', 'tw'))
+  let info = getinfo('option', 'number')
+  call assert_equal(['bool', 'window', v:false],
+        \ [info.type, info.scope, info.default])
+  call assert_equal('global-buffer', getinfo('option', 'autoread').scope)
+  call assert_equal('global-window', getinfo('option', 'scrolloff').scope)
+  call assert_equal(winheight(0) / 2, getinfo('option', 'scroll').default)
+  let save_fencs = &fileencodings
+  set fileencodings&
+  call assert_equal(&fileencodings, getinfo('option', 'fencs').default)
+  let &fileencodings = save_fencs
+  let info = getinfo('option', 'shortmess')
+  call assert_equal(['string', 'global', &shortmess],
+        \ [info.type, info.scope, info.default])
+  call assert_equal('', getinfo('option', 'debug').shortname)
+  call assert_equal(getinfo('option', 'tw'),
+        \ getinfo('option', 'l:textwidth'))
+  let info = getinfo('option', 'autoprint')
+  call assert_equal(['autoprint', v:false], [info.name, info.available])
+  call assert_equal({}, getinfo('option', 'nonumber'))
+  call assert_equal({}, getinfo('option', 'tw-'))
+  call assert_equal({}, getinfo('option', ''))
+
+  call assert_equal('number', 'strlen'->getinfo('function').returns)
+  let lines =<< trim END
+    assert_equal('string', getinfo('function', 'printf').returns)
+    assert_equal(-1, getinfo('function', 'instanceof').maxargs)
+    assert_equal('list<string>',
+                 getinfo('function', 'sort',
+                         {argtypes: ['list<string>']}).returns)
+    assert_equal('substitute', getinfo('command', 's').name)
+    assert_equal({}, getinfo('command', 'whi'))
+    assert_equal('while', getinfo('command', 'whi', {vim9: false}).name)
+    assert_equal('number', getinfo('option', 'tw').type)
+  END
+  call v9.CheckDefAndScriptSuccess(lines)
+  " A function in Vim9 script is script-local.
+  let lines =<< trim END
+    vim9script
+    def Local(n: number): bool
+      return true
+    enddef
+    var info = getinfo('function', 'Local')
+    assert_equal(['def', 'bool'], [info.kind, info.returns])
+    assert_match('^<SNR>\d\+_Local$', info.name)
+  END
+  call v9.CheckScriptSuccess(lines)
+  call v9.CheckDefAndScriptFailure(['getinfo(1, "strlen")'],
+        \ ['E1013:', 'E1174:'])
+  call v9.CheckDefAndScriptFailure(['getinfo("function", 1)'],
+        \ ['E1013:', 'E1174:'])
+  call v9.CheckDefAndScriptFailure(['getinfo("function", "sort", "x")'],
+        \ ['E1013:', 'E1206:'])
 endfunc
 
 func Test_getpid()
@@ -3198,6 +3747,81 @@ func Test_readdirex()
   endif
 
   call assert_fails('call readdirex("doesnotexist")', 'E484:')
+endfunc
+
+func Test_readdirex_owner()
+  CheckUnix
+  CheckExecutable id
+  CheckExecutable ls
+  call mkdir('Xownerdir', 'R')
+  for i in range(5)
+    call writefile([], 'Xownerdir/file' .. i)
+  endfor
+  let owner = [trim(system('id -un 2>/dev/null')), trim(system('id -gn 2>/dev/null'))]
+  if owner[0] == '' || owner[1] == ''
+	\ || owner[0] =~ '^\d\+$' || owner[1] =~ '^\d\+$'
+    throw 'Skipped: user or group name is not resolvable'
+  endif
+  " A setgid parent directory or a default ACL gives the new files a group
+  " other than the primary group.  "ls -l" pads the columns with a variable
+  " number of spaces, depending on the implementation.
+  if system('ls -l Xownerdir/file0') !~ ' ' .. escape(owner[1], '\.*$^~[]') .. '\s\+\d'
+    throw 'Skipped: new files do not get the primary group'
+  endif
+
+  let entries = readdirex('Xownerdir')
+  call assert_equal(5, len(entries))
+  for e in entries
+    call assert_equal(owner, [e.user, e.group], e.name)
+  endfor
+
+  " Give two entries another group, so that the group name resolved by the
+  " nested readdirex() below differs from the one cached for these entries,
+  " and that a cached name other than the first one is used.
+  " A gid that is not in the group database is listed as a number, and
+  " readdirex() then returns an empty name for it.
+  let groups = filter(uniq(sort(split(trim(system('id -Gn'))))),
+	\ {_, g -> g !~ '^\d\+$'})
+  let other_group = ''
+  if len(groups) > 1 && executable('chgrp')
+    let candidate = groups[0] ==# owner[1] ? groups[1] : groups[0]
+    call system('chgrp ' .. shellescape(candidate)
+	  \ .. ' Xownerdir/file0 Xownerdir/file3')
+    if system('ls -l Xownerdir/file0') =~ ' ' .. escape(candidate, '\.*$^~[]') .. '\s\+\d'
+      let other_group = candidate
+    endif
+  endif
+
+  " A nested readdirex() must not disturb the names already collected: the
+  " names are copied because getpwuid() and getgrgid() reuse one buffer.
+  call mkdir('Xownerdir/other', 'R')
+  call writefile([], 'Xownerdir/other/inner')
+  if other_group != ''
+    call system('chgrp ' .. shellescape(other_group) .. ' Xownerdir/other/inner')
+  endif
+  let entries = readdirex('Xownerdir', {e -> readdirex('Xownerdir/other', {_ -> -1}) == []})
+  call assert_equal(6, len(entries))
+  let other_owner = other_group == '' ? owner : [owner[0], other_group]
+  for e in entries
+    call assert_equal(e.name =~# '^file[03]$' ? other_owner : owner,
+	  \ [e.user, e.group], e.name)
+  endfor
+endfunc
+
+func Test_readdir_long_path()
+  " A very long path used to overflow a buffer on MS-Windows; the overflow is
+  " only detected with ASan or valgrind.
+  let longpath = repeat('a', 1100)
+  call assert_fails('call readdir(longpath)', 'E484:')
+  call assert_fails('call readdirex(longpath)', 'E484:')
+
+  " A trailing path separator still works.
+  call mkdir('Xlongpathdir', 'R')
+  call writefile([], 'Xlongpathdir/foo.txt')
+  call assert_equal(['foo.txt'], readdir('Xlongpathdir/'))
+  if has('win32')
+    call assert_equal(['foo.txt'], readdir('Xlongpathdir\'))
+  endif
 endfunc
 
 func Test_readdirex_sort()
@@ -4189,6 +4813,16 @@ func Test_glob2()
   endif
 endfunc
 
+" shell is not used to expand a single quote
+func Test_glob3()
+  CheckUnix
+  let shell = &shell
+  set shell=DOESNOTEXIST
+  call writefile([], "Xit's_a_file", 'D')
+  call assert_equal(["Xit's_a_file"], glob("Xit's*", 0, 1))
+  let &shell = shell
+endfunc
+
 func Test_glob_symlinks()
   call writefile([], 'Xglob1')
 
@@ -4207,9 +4841,87 @@ func Test_glob_symlinks()
   call assert_equal(['Xglob1', 'XglobBad', 'XglobOk'], sort(glob('Xglob*', 0, 1, 1)))
   call assert_equal(['Xglob1', 'XglobOk'], sort(glob('Xglob*', 0, 1, 0)))
 
+  " Also check literal paths, as used when searching for autoload scripts.
+  call assert_equal(['XglobOk'], glob('XglobOk', 0, 1))
+  call assert_equal([], glob('XglobBad', 0, 1))
+  call assert_equal(['XglobBad'], glob('XglobBad', 0, 1, 1))
+  call assert_equal(getfperm('Xglob1'), getfperm('XglobOk'))
+  call assert_equal(getfsize('Xglob1'), getfsize('XglobOk'))
+
   call delete('Xglob1')
+  call assert_equal([], glob('XglobOk', 0, 1))
+  call assert_equal(['XglobOk'], glob('XglobOk', 0, 1, 1))
   call delete('XglobBad')
   call delete('XglobOk')
+endfunc
+
+func Test_glob_directory_win32()
+  CheckMSWindows
+
+  call mkdir('XglobType/dir', 'pR')
+  call writefile([], 'XglobType/file')
+  let save_shellslash = &shellslash
+  set shellslash
+  try
+    call assert_equal(['XglobType/dir/'], getcompletion('XglobType/', 'dir'))
+    call assert_equal(['XglobType/dir', 'XglobType/file'],
+          \ sort(glob('XglobType/*', 0, 1)))
+    silent !mklink /D XglobType\link dir
+    if v:shell_error
+      throw 'Skipped: cannot create directory symlinks'
+    endif
+    call assert_equal(['XglobType/dir/', 'XglobType/link/'],
+          \ sort(getcompletion('XglobType/', 'dir')))
+    call assert_equal(['XglobType/link'], glob('XglobType/link', 0, 1))
+    call delete('XglobType/dir', 'd')
+    call assert_equal([], glob('XglobType/link', 0, 1))
+    call assert_equal(['XglobType/link'], glob('XglobType/link', 0, 1, 1))
+  finally
+    call delete('XglobType/link')
+    let &shellslash = save_shellslash
+  endtry
+endfunc
+
+func Test_glob_literal_suffix_win32()
+  CheckMSWindows
+
+  call mkdir('XglobSuffix/one', 'pR')
+  call mkdir('XglobSuffix/two')
+  call writefile([], 'XglobSuffix/one/script.vim')
+  let save_shellslash = &shellslash
+  set shellslash
+  try
+    call assert_equal(['XglobSuffix/one/script.vim'],
+          \ glob('XglobSuffix/*/script.vim', 0, 1))
+    call assert_equal(['XglobSuffix/one/script.vim'],
+          \ expand('XglobSuffix/*/script.vim', 0, 1))
+    call assert_equal([], glob('XglobSuffix/*/missing.vim', 0, 1))
+    call assert_equal([], expand('XglobSuffix/*/missing.vim', 0, 1))
+    call assert_equal(['XglobSuffix/one/script.vim'],
+          \ glob('XglobSuffix/**/script.vim', 0, 1))
+  finally
+    let &shellslash = save_shellslash
+  endtry
+endfunc
+
+func Test_glob_junction_win32()
+  CheckMSWindows
+
+  call mkdir('XglobTarget', 'R')
+  call writefile(['autoload'], 'XglobTarget/script.vim')
+  silent !mklink /J XglobJunction XglobTarget
+  if v:shell_error
+    throw 'Skipped: cannot create junctions'
+  endif
+  try
+    call assert_equal(['XglobJunction'], glob('XglobJunction', 0, 1))
+    call assert_equal(getfperm('XglobTarget'), getfperm('XglobJunction'))
+    call assert_equal(getfsize('XglobTarget/script.vim'),
+          \ getfsize('XglobJunction/script.vim'))
+    call assert_equal([], glob('XglobJunction/missing.vim', 0, 1))
+  finally
+    call delete('XglobJunction')
+  endtry
 endfunc
 
 " Test for browse()
@@ -4468,6 +5180,25 @@ func Test_glob_extended_mswin()
   let expected = ['Xtestglob/foo/bar/src/foo.cpp', 'Xtestglob/foo/bar/src/foo.h', 'Xtestglob/foo/bar/src/foo.sh']
   call assert_equal(expected, sort(glob('Xtestglob/**/foo.*', 0, 1)))
   call delete('Xtestglob', 'rf')
+endfunc
+
+" Test for glob() with filenames starting with a -
+func Test_glob_shell_expansion_minus()
+  CheckUnix
+  CheckExecutable bash
+
+  let shell = &shell
+  set shell=bash
+  call mkdir('Xvimglob', 'R')
+  call writefile([], 'Xvimglob/-n')
+  let cwd = getcwd()
+  call chdir('Xvimglob')
+  try
+    call assert_equal(['-n'], glob("{-n,E}", 0, 1))
+  finally
+    let &shell = shell
+    call chdir(cwd)
+  endtry
 endfunc
 
 " Tests for the slice() function.

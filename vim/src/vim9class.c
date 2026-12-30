@@ -129,7 +129,12 @@ parse_member(
 	init_arg = skipwhite(init_arg + 1);
 
 	fill_evalarg_from_eap(&evalarg, eap, FALSE);
-	(void)skip_expr_concatenate(&init_arg, &expr_start, &expr_end, &evalarg);
+	if (skip_expr_concatenate(&init_arg, &expr_start, &expr_end,
+							    &evalarg) == FAIL)
+	{
+	    clear_evalarg(&evalarg, NULL);
+	    return FAIL;
+	}
 
 	init_arg = skipwhite(init_arg);
 	if (*init_arg != NUL && !vim9_comment_start(init_arg))
@@ -225,20 +230,28 @@ add_members_to_class(
     *members = *member_count == 0 ? NULL
 				       : ALLOC_MULT(ocmember_T, *member_count);
     if (*member_count > 0 && *members == NULL)
+    {
+	*member_count = 0;
 	return FAIL;
+    }
     for (int i = 0; i < parent_count; ++i)
     {
 	// parent members need to be copied
 	ocmember_T	*m = *members + i;
 	*m = parent_members[i];
 	m->ocm_name.string = vim_strnsave(m->ocm_name.string, m->ocm_name.length);
-	if (m->ocm_name.string == NULL)
-	{
-	    m->ocm_name.length = 0;
-	    return FAIL;
-	}
 	if (m->ocm_init != NULL)
 	    m->ocm_init = vim_strsave(m->ocm_init);
+	if (m->ocm_name.string == NULL
+		|| (parent_members[i].ocm_init != NULL && m->ocm_init == NULL))
+	{
+	    // Only the members copied so far are valid, the class is freed
+	    // with them.
+	    VIM_CLEAR_STRING(m->ocm_name);
+	    VIM_CLEAR(m->ocm_init);
+	    *member_count = i;
+	    return FAIL;
+	}
     }
     if (gap->ga_len > 0)
 	// new members are moved
@@ -733,12 +746,25 @@ validate_interface_variables(
 }
 
 /*
- * Returns TRUE if the method signature of "if_method" and "cl_method" matches.
+ * Returns TRUE if the method signature of "if_method" of interface
+ * "intf_name" and "cl_method" matches.
  */
     static int
-intf_method_type_matches(ufunc_T *if_method, ufunc_T *cl_method)
+intf_method_type_matches(
+    ufunc_T	*if_method,
+    ufunc_T	*cl_method,
+    char_u	*intf_name)
 {
     where_T where = WHERE_INIT;
+
+    // A generic method must have the same number of type variables, like
+    // when overriding a method, see validate_extends_generic_method().
+    if (cl_method->uf_generic_argcount != if_method->uf_generic_argcount)
+    {
+	semsg(_(e_type_var_count_of_method_str_differs_from_interface_str),
+						cl_method->uf_name, intf_name);
+	return FALSE;
+    }
 
     // Ensure the type is matching.
     where.wt_func_name = (char *)if_method->uf_name;
@@ -751,16 +777,17 @@ intf_method_type_matches(ufunc_T *if_method, ufunc_T *cl_method)
 }
 
 /*
- * Returns TRUE if the interface method "if_ufunc" is present in the list of
- * methods in "cl_fp" or in the parent lineage of one of the extended classes
- * in "extends_cl".  For a class method, 'is_class_method' is TRUE.
+ * Returns TRUE if the method "if_ufunc" of interface "intf_name" is present in
+ * the list of methods in "cl_fp" or in the parent lineage of one of the
+ * extended classes in "extends_cl".
  */
     static int
 intf_method_present(
     ufunc_T *if_ufunc,
     ufunc_T **cl_fp,
     int	    cl_count,
-    class_T *extends_cl)
+    class_T *extends_cl,
+    char_u  *intf_name)
 {
     int		method_present  = FALSE;
 
@@ -769,7 +796,7 @@ intf_method_present(
 	if (STRCMP(if_ufunc->uf_name, cl_fp[cl_i]->uf_name) == 0)
 	{
 	    // Ensure the type is matching.
-	    if (!intf_method_type_matches(if_ufunc, cl_fp[cl_i]))
+	    if (!intf_method_type_matches(if_ufunc, cl_fp[cl_i], intf_name))
 		return FALSE;
 	    method_present = TRUE;
 	    break;
@@ -781,7 +808,7 @@ intf_method_present(
 	ufunc_T **ext_cl_fp = (ufunc_T **)(extends_cl->class_obj_methods);
 	int	ext_cl_count = extends_cl->class_obj_method_count;
 	return intf_method_present(if_ufunc, ext_cl_fp, ext_cl_count,
-						extends_cl->class_extends);
+					extends_cl->class_extends, intf_name);
     }
 
     return method_present;
@@ -813,7 +840,8 @@ validate_interface_methods(
     {
 	char_u	*if_name = if_fp[if_i]->uf_name;
 
-	if (!intf_method_present(if_fp[if_i], cl_fp, cl_count, extends_cl))
+	if (!intf_method_present(if_fp[if_i], cl_fp, cl_count, extends_cl,
+							    intf_class_name))
 	{
 	    semsg(_(e_method_str_of_interface_str_not_implemented),
 		    if_name, intf_class_name);
@@ -825,14 +853,15 @@ validate_interface_methods(
 }
 
 /*
- * Validate all the "implements" classes when creating a new class.  The
- * classes are returned in "intf_classes".  The class functions, class members,
- * object methods and object members in the new class are in
+ * Validate all the "implements" classes when creating the new class "cl".
+ * The classes are returned in "intf_classes".  The class functions, class
+ * members, object methods and object members in the new class are in
  * "classfunctions_gap", "classmembers_gap", "objmethods_gap", and
  * "objmembers_gap" respectively.
  */
     static int
 validate_implements_classes(
+    class_T	*cl,
     garray_T	*impl_gap,
     garray_T	*intf_classes_gap,
     garray_T	*objmethods_gap,
@@ -878,14 +907,27 @@ validate_implements_classes(
 	// check the variables of the interface match the members of the class
 	success = validate_interface_variables(impl, ifcl, objmembers_gap,
 								extends_cl);
-
-	// check the functions/methods of the interface match the
-	// functions/methods of the class
-	if (success)
-	    success = validate_interface_methods(impl, ifcl, objmethods_gap,
-								extends_cl);
 	clear_tv(&tv);
     }
+
+    if (!success)
+	return FALSE;
+
+    // check if the functions/methods of the interface match the
+    // functions/methods of the class.  A method may return the new class
+    // where an interface or the parent class is expected, temporarily set
+    // them in "cl" to make the type check work.
+    cl->class_interfaces_cl = (class_T **)intf_classes_gap->ga_data;
+    cl->class_interface_count = intf_classes_gap->ga_len;
+    cl->class_extends = extends_cl;
+    for (int i = 0; i < impl_gap->ga_len && success; ++i)
+	success = validate_interface_methods(
+		((char_u **)impl_gap->ga_data)[i],
+		((class_T **)intf_classes_gap->ga_data)[i], objmethods_gap,
+		extends_cl);
+    cl->class_interfaces_cl = NULL;
+    cl->class_interface_count = 0;
+    cl->class_extends = NULL;
 
     return success;
 }
@@ -899,7 +941,7 @@ is_interface_class_present(garray_T *intf_classes_gap, class_T *ifcl)
 {
     for (int j = 0; j < intf_classes_gap->ga_len; j++)
     {
-	if (((class_T **)intf_classes_gap)[j] == ifcl)
+	if (((class_T **)intf_classes_gap->ga_data)[j] == ifcl)
 	    return TRUE;
     }
 
@@ -963,8 +1005,10 @@ add_super_class_interfaces(
     {
 	class_T	*ifcl = super->class_interfaces_cl[i];
 
-	if (!is_interface_class_present(intf_classes_gap, ifcl))
-	    add_interface_from_super_class(ifcl, impl_gap, intf_classes_gap);
+	if (!is_interface_class_present(intf_classes_gap, ifcl)
+		&& !add_interface_from_super_class(ifcl, impl_gap,
+							    intf_classes_gap))
+	    return FALSE;
     }
 
     return TRUE;
@@ -1428,8 +1472,7 @@ add_class_members(class_T *cl, exarg_T *eap, garray_T *type_list_gap)
     {
 	ocmember_T	*m = &cl->class_class_members[i];
 	typval_T	*tv = &cl->class_members_tv[i];
-	// With ":source ++dryrun" the value is not needed, only the type.
-	if (m->ocm_init != NULL && !source_dryrun)
+	if (m->ocm_init != NULL)
 	{
 	    sctx_T	save_current_sctx = current_sctx;
 
@@ -1466,8 +1509,9 @@ add_class_members(class_T *cl, exarg_T *eap, garray_T *type_list_gap)
 
 /*
  * Add a default constructor method (new()) to the class "cl".
+ * Returns FAIL when out of memory.
  */
-    static void
+    static int
 add_default_constructor(
     class_T	*cl,
     garray_T	*classfunctions_gap,
@@ -1475,8 +1519,14 @@ add_default_constructor(
 {
     garray_T	fga;
     int		is_enum = IS_ENUM(cl);
+    size_t	len = 30;
 
+    // Allocate the space for the text first, appending cannot fail then.
+    for (int i = 0; i < cl->class_obj_member_count; ++i)
+	len += cl->class_obj_members[i].ocm_name.length + 20;
     ga_init2(&fga, 1, 1000);
+    if (ga_grow(&fga, (int)len) == FAIL)
+	return FAIL;
     GA_CONCAT_LITERAL(&fga, "new(");
     for (int i = 0; i < cl->class_obj_member_count; ++i)
     {
@@ -1512,22 +1562,26 @@ add_default_constructor(
     ga_clear_strings(&lines_to_free);
     vim_free(fga.ga_data);
 
-    if (nf != NULL && ga_grow(classfunctions_gap, 1) == OK)
+    if (nf == NULL)
+	return FAIL;
+    if (ga_grow(classfunctions_gap, 1) == FAIL)
     {
-	((ufunc_T **)classfunctions_gap->ga_data)[classfunctions_gap->ga_len]
-									= nf;
-	++classfunctions_gap->ga_len;
-
-	nf->uf_flags |= FC_NEW;
-	nf->uf_ret_type = get_type_ptr(type_list_gap);
-	if (nf->uf_ret_type != NULL)
-	{
-	    nf->uf_ret_type->tt_type = VAR_OBJECT;
-	    nf->uf_ret_type->tt_class = cl;
-	    nf->uf_ret_type->tt_argcount = 0;
-	    nf->uf_ret_type->tt_args = NULL;
-	}
+	func_clear_free(nf, FALSE);
+	return FAIL;
     }
+    ((ufunc_T **)classfunctions_gap->ga_data)[classfunctions_gap->ga_len]
+									= nf;
+    ++classfunctions_gap->ga_len;
+
+    nf->uf_flags |= FC_NEW;
+    nf->uf_ret_type = get_type_ptr(type_list_gap);
+    if (nf->uf_ret_type == NULL)
+	return FAIL;
+    nf->uf_ret_type->tt_type = VAR_OBJECT;
+    nf->uf_ret_type->tt_class = cl;
+    nf->uf_ret_type->tt_argcount = 0;
+    nf->uf_ret_type->tt_args = NULL;
+    return OK;
 }
 
 /*
@@ -1560,15 +1614,18 @@ add_classfuncs_objmethods(
 				? 0
 				: extends_cl->class_obj_method_count;
 
-	*fcount = parent_count + gap->ga_len;
-	if (*fcount == 0)
+	int count = parent_count + gap->ga_len;
+	*fcount = 0;
+	if (count == 0)
 	{
 	    *fup = NULL;
 	    continue;
 	}
-	*fup = ALLOC_MULT(ufunc_T *, *fcount);
+	*fup = ALLOC_MULT(ufunc_T *, count);
 	if (*fup == NULL)
 	    return FAIL;
+	// Only the moved functions, a copy may fail below.
+	*fcount = gap->ga_len;
 
 	if (gap->ga_len != 0)
 	    mch_memmove(*fup, gap->ga_data, sizeof(ufunc_T *) * gap->ga_len);
@@ -1590,7 +1647,16 @@ add_classfuncs_objmethods(
 		// methods may be overruled, then "super.Method()" is used to
 		// find a method from the parent.
 		ufunc_T *pf = (extends_cl->class_obj_methods)[i];
-		(*fup)[gap->ga_len + i] = copy_function(pf, 0);
+		ufunc_T *nf = copy_function(pf, 0);
+		if (nf == NULL)
+		    return FAIL;
+		(*fup)[gap->ga_len + i] = nf;
+		++*fcount;
+
+		// The types of a generic method use the type variables of the
+		// parent method, make them use the type variables of the copy.
+		if (IS_GENERIC_FUNC(nf) && nf->uf_generic_args != NULL)
+		    generic_func_copy_types(pf, nf);
 
 		// If the child class overrides a function from the parent
 		// the signature must be equal.
@@ -1709,6 +1775,66 @@ is_duplicate_enum(
 }
 
 /*
+ * "start" points at the '(' or '<' that begins the constructor call of an
+ * enum value (e.g. "(1, 2)" or "<number>(1)").  Return a pointer just after
+ * the matching ')' of the argument list, or NULL when the parentheses are
+ * not balanced.  String literals are skipped so that brackets inside them do
+ * not count.
+ */
+    static char_u *
+enum_value_call_end(char_u *start)
+{
+    char_u	*p = start;
+    int		depth = 0;
+
+    // Optional generic type arguments "<...>".
+    if (*p == '<')
+    {
+	for (; *p != NUL; ++p)
+	{
+	    if (*p == '<')
+		++depth;
+	    else if (*p == '>' && --depth == 0)
+	    {
+		++p;
+		break;
+	    }
+	}
+	if (depth != 0)
+	    return NULL;
+	p = skipwhite(p);
+    }
+
+    if (*p != '(')
+	return NULL;
+
+    for (; *p != NUL; ++p)
+    {
+	if (*p == '"' || *p == '\'')
+	{
+	    int	    quote = *p;
+
+	    for (++p; *p != NUL; ++p)
+	    {
+		if (quote == '"' && *p == '\\' && p[1] != NUL)
+		    ++p;
+		else if (quote == '\'' && *p == '\'' && p[1] == '\'')
+		    ++p;
+		else if (*p == quote)
+		    break;
+	    }
+	    if (*p == NUL)
+		return NULL;
+	}
+	else if (*p == '(')
+	    ++depth;
+	else if (*p == ')' && --depth == 0)
+	    return p + 1;
+    }
+    return NULL;
+}
+
+/*
  * Parse the enum values in "line" separated by comma and add them to "gap".
  * If the last enum value is found, then "enum_end" is set to TRUE.
  */
@@ -1723,8 +1849,6 @@ enum_parse_values(
 {
     evalarg_T	evalarg;
     char_u	*p = line;
-    char	initexpr_buf[1024];
-    size_t	initexpr_buflen;
     char_u	last_char = NUL;
     int		rc = OK;
 
@@ -1737,7 +1861,8 @@ enum_parse_values(
 	if (*p == '#')
 	    break;
 
-	if (!eval_isnamec1(*p))
+	// A name starting with "_" would be a protected class variable.
+	if (!eval_isnamec1(*p) || *p == '_')
 	{
 	    semsg(_(e_invalid_enum_value_declaration_str), p);
 	    break;
@@ -1746,8 +1871,17 @@ enum_parse_values(
 	char_u *eni_name_start = p;
 	char_u *eni_name_end = to_name_end(p, FALSE);
 
-	if (is_duplicate_enum(gap, eni_name_start, eni_name_end))
+	if (is_duplicate_enum(gap, eni_name_start, eni_name_end)
+		|| is_reserved_varname(eni_name_start, eni_name_end))
 	    break;
+
+	// "values" is the class variable with the List of enum values
+	if (eni_name_end - eni_name_start == 6
+		&& STRNCMP(eni_name_start, "values", 6) == 0)
+	{
+	    semsg(_(e_duplicate_variable_str), "values");
+	    break;
+	}
 
 	p = skipwhite(eni_name_end);
 
@@ -1763,34 +1897,62 @@ enum_parse_values(
 	    char_u *expr_start, *expr_end;
 
 	    p = eni_name_start;
-	    (void)skip_expr_concatenate(&p, &expr_start, &expr_end, &evalarg);
+	    if (skip_expr_concatenate(&p, &expr_start, &expr_end,
+							    &evalarg) == FAIL)
+		break;
 
 	    while (*expr_start && *expr_start != '(' && *expr_start != '<')
 		expr_start++;
+
+	    // An enum value is "Name" or "Name(args)"; it must end at the
+	    // ')' of the argument list.  A trailing expression (e.g.
+	    // "A().name", "A()->Func()") would be stored as the value and
+	    // make it something other than an enum object.
+	    char_u *call_end = enum_value_call_end(expr_start);
+	    if (call_end != NULL)
+	    {
+		char_u *trailing = skipwhite(call_end);
+		if (trailing < expr_end && !vim9_comment_start(trailing))
+		{
+		    semsg(_(e_trailing_characters_str), trailing);
+		    break;
+		}
+	    }
 
 	    if (expr_end > expr_start)
 		init_expr = vim_strnsave(expr_start, expr_end - expr_start);
 	}
 
+	// The initializer is "EnumName.new()" or "EnumName.new(args)".  The
+	// arguments can be of any length.
+	garray_T    initexpr_ga;
+	ga_init2(&initexpr_ga, 1, 100);
+	ga_concat_len(&initexpr_ga, en->class_name.string,
+						    en->class_name.length);
+	GA_CONCAT_LITERAL(&initexpr_ga, ".new");
 	if (init_expr == NULL)
-	    initexpr_buflen = vim_snprintf_safelen(
-		initexpr_buf, sizeof(initexpr_buf), "%s.new()", en->class_name.string);
+	    GA_CONCAT_LITERAL(&initexpr_ga, "()");
 	else
 	{
-	    initexpr_buflen = vim_snprintf_safelen(
-		initexpr_buf, sizeof(initexpr_buf), "%s.new%s", en->class_name.string,
-		init_expr);
+	    ga_concat(&initexpr_ga, init_expr);
 	    vim_free(init_expr);
 	}
-	if (add_member(gap, eni_name_start, eni_name_end, FALSE,
+	ga_append(&initexpr_ga, NUL);
+	if (initexpr_ga.ga_data == NULL
+		|| add_member(gap, eni_name_start, eni_name_end, FALSE,
 				TRUE, TRUE, TRUE, &en->class_object_type,
-				vim_strnsave((char_u *)initexpr_buf, initexpr_buflen)) == FAIL)
+				(char_u *)initexpr_ga.ga_data) == FAIL)
+	{
+	    ga_clear(&initexpr_ga);
 	    break;
+	}
 
 	++*num_enum_values;
 
-	if (*p != '#')
-	    last_char = *p;
+	// Remember the character after the enum value.  When it is a comment
+	// the enum value list ends here, even when an earlier enum value in
+	// the same line was followed by a comma.
+	last_char = *p;
 
 	if (*p != NUL && *p != ',')
 	    break;
@@ -1867,14 +2029,18 @@ enum_add_values_member(
 
     type->tt_type = VAR_LIST;
     type->tt_member = get_type_ptr(type_list_gap);
-    if (type->tt_member != NULL)
-    {
-	type->tt_member->tt_type = VAR_OBJECT;
-	type->tt_member->tt_class = en;
-    }
+    if (type->tt_member == NULL)
+	goto done;
+    type->tt_member->tt_type = VAR_OBJECT;
+    type->tt_member->tt_class = en;
 
+    char_u *init_expr = vim_strnsave((char_u *)fga.ga_data, fga.ga_len);
+    if (init_expr == NULL)
+	goto done;
     rc = add_member(gap, varname, varname + 6, FALSE, FALSE, TRUE, TRUE, type,
-					vim_strnsave((char_u *)fga.ga_data, fga.ga_len));
+								    init_expr);
+    if (rc == FAIL)
+	vim_free(init_expr);
 
 done:
     vim_free(fga.ga_data);
@@ -1899,26 +2065,39 @@ enum_clear_constructors(class_T *en)
 }
 
 /*
+ * Returns the index of the enum value of enum "en" that is being created:
+ * the first one that is not set yet.  Returns -1 when all the enum values
+ * exist, then no more enum value objects can be created.
+ */
+    int
+enum_next_value_idx(class_T *en)
+{
+    if (en->class_members_tv == NULL)
+	return -1;
+    for (int i = 0; i < en->class_class_member_count; ++i)
+    {
+	// the enum values are followed by the "values" class variable
+	if (STRCMP(en->class_class_members[i].ocm_name.string, "values") == 0)
+	    break;
+	if (en->class_members_tv[i].v_type == VAR_UNKNOWN)
+	    return i;
+    }
+    return -1;
+}
+
+/*
  * Initialize the name and ordinal object variable in the enum value "enval" in
  * the enum "en".  These values are set during the enum value object creation.
  */
     void
 enum_set_internal_obj_vars(class_T *en, object_T *enval)
 {
-    int	i;
+    int	i = enum_next_value_idx(en);
 
-    for (i = 0; i < en->class_class_member_count; ++i)
-    {
-	typval_T *en_tv = en->class_members_tv + i;
-	if (en_tv != NULL && en_tv->v_type == VAR_UNKNOWN)
-	    break;
-    }
-
-    if (i >= en->class_class_member_count)
-	// When adding enum values to an enum, the index value should be less
-	// than the member count.  It will be greater only when appending a
-	// new item to a list of enums.  In this case, skip setting the enum
-	// name and ordinal (as this is a dummy enum object)
+    if (i < 0)
+	// Not creating an enum value, e.g. when appending a new item to a
+	// list of enums.  Skip setting the enum name and ordinal (as this is
+	// a dummy enum object).
 	return;
 
     // First object variable is the name
@@ -2020,12 +2199,14 @@ ex_class(exarg_T *eap)
 	else
 	    semsg(_(e_interface_name_must_start_with_uppercase_letter_str),
 									  arg);
+	skip_class_body(eap);
 	return;
     }
     char_u *name_end = find_name_end(arg, NULL, NULL, FNE_CHECK_START);
     if (!IS_WHITE_OR_NUL(*name_end))
     {
 	semsg(_(e_white_space_required_after_name_str), arg);
+	skip_class_body(eap);
 	return;
     }
     char_u *name_start = arg;
@@ -2069,7 +2250,7 @@ ex_class(exarg_T *eap)
 	    if (extends == NULL)
 		goto early_ret;
 
-	    arg = skipwhite(end + 1);
+	    arg = skipwhite(end);
 	}
 	else if (STRNCMP(arg, "implements", 10) == 0
 						   && IS_WHITE_OR_NUL(arg[10]))
@@ -2133,6 +2314,7 @@ ex_class(exarg_T *eap)
 early_ret:
 	    vim_free(extends);
 	    ga_clear_strings(&ga_impl);
+	    skip_class_body(eap);
 	    return;
 	}
     }
@@ -2158,7 +2340,9 @@ early_ret:
 
     class_T *cl = NULL;
     class_T *extends_cl = NULL;  // class from "extends" argument
+    int	    extends_cl_moved = FALSE;	// "extends_cl" moved to "cl"
     class_T **intf_classes = NULL;
+    int	    intf_count = 0;	// number of items in "intf_classes"
     int	    num_enum_values = 0;
 
     cl = ALLOC_CLEAR_ONE(class_T);
@@ -2171,14 +2355,16 @@ early_ret:
 	cl->class_flags = CLASS_INTERFACE;
     else if (is_abstract)
 	cl->class_flags = CLASS_ABSTRACT;
-    if (source_dryrun)
-	cl->class_flags |= CLASS_DRYRUN;
 
     cl->class_refcount = 1;
     cl->class_name.length = (size_t)(name_end - name_start);
     cl->class_name.string = vim_strnsave(name_start, cl->class_name.length);
     if (cl->class_name.string == NULL)
+    {
+	// not added to the script variables yet
+	VIM_CLEAR(cl);
 	goto cleanup;
+    }
 
     cl->class_type.tt_type = VAR_CLASS;
     cl->class_type.tt_class = cl;
@@ -2196,7 +2382,13 @@ early_ret:
     SOURCING_LNUM = start_lnum;
     int rc = set_var_const(cl->class_name.string, 0, NULL, &tv, FALSE, 0, 0);
     if (rc == FAIL)
+    {
+	// Don't execute the body as commands.
+	skip_class_body(eap);
+	// "cl" was freed when clearing "tv"
+	cl = NULL;
 	goto cleanup;
+    }
 
     if (is_enum)
     {
@@ -2332,7 +2524,6 @@ early_ret:
 		break;
 	    }
 	    has_public = TRUE;
-	    p = skipwhite(line + 6);
 
 	    if (STRNCMP(p, "def", 3) == 0)
 	    {
@@ -2378,7 +2569,6 @@ early_ret:
 		break;
 	    }
 
-	    p = skipwhite(pa + 8);
 	    if (STRNCMP(p, "def", 3) != 0)
 	    {
 		emsg(_(e_abstract_must_be_followed_by_def));
@@ -2404,7 +2594,6 @@ early_ret:
 		break;
 	    }
 	    has_static = TRUE;
-	    p = skipwhite(ps + 6);
 
 	    if (STRNCMP(p, "var", 3) != 0 && STRNCMP(p, "def", 3) != 0
 		&& STRNCMP(p, "final", 5) != 0 && STRNCMP(p, "const", 5) != 0)
@@ -2437,7 +2626,6 @@ early_ret:
 	    }
 	    has_const = TRUE;
 	}
-	p = skipwhite(p);
 
 	// object members (public, read access, private):
 	//	"var _varname"
@@ -2601,7 +2789,11 @@ early_ret:
 
 		garray_T *fgap = has_static || is_new
 					       ? &classfunctions : &objmethods;
-		if (ga_grow(fgap, 1) == OK)
+		if (ga_grow(fgap, 1) == FAIL)
+		{
+		    func_clear_free(uf, FALSE);
+		    break;
+		}
 		{
 		    if (is_new)
 			uf->uf_flags |= FC_NEW;
@@ -2677,7 +2869,7 @@ early_ret:
     ga_init2(&intf_classes_ga, sizeof(class_T *), 5);
 
     if (success && ga_impl.ga_len > 0)
-	success = validate_implements_classes(&ga_impl, &intf_classes_ga,
+	success = validate_implements_classes(cl, &ga_impl, &intf_classes_ga,
 					&objmethods, &objmembers, extends_cl);
 
     // inherit the super class interfaces
@@ -2685,7 +2877,10 @@ early_ret:
 	success = add_super_class_interfaces(extends_cl, &ga_impl,
 							&intf_classes_ga);
 
+    // When validating failed "intf_classes" may have fewer items than
+    // "ga_impl".
     intf_classes = intf_classes_ga.ga_data;
+    intf_count = intf_classes_ga.ga_len;
     intf_classes_ga.ga_len = 0;
 
     // Check no function argument name is used as a class member.
@@ -2700,7 +2895,9 @@ early_ret:
 
 	if (extends_cl != NULL)
 	{
+	    // The reference to "extends_cl" is moved to "cl".
 	    cl->class_extends = extends_cl;
+	    extends_cl_moved = TRUE;
 	    extends_cl->class_flags |= CLASS_EXTENDED;
 	}
 
@@ -2722,10 +2919,10 @@ early_ret:
 	if (ga_impl.ga_len > 0)
 	{
 	    // Move the "implements" names into the class.
-	    cl->class_interface_count = ga_impl.ga_len;
 	    cl->class_interfaces = ALLOC_MULT(char_u *, ga_impl.ga_len);
 	    if (cl->class_interfaces == NULL)
 		goto cleanup;
+	    cl->class_interface_count = ga_impl.ga_len;
 	    for (int i = 0; i < ga_impl.ga_len; ++i)
 		cl->class_interfaces[i] = ((char_u **)ga_impl.ga_data)[i];
 	    VIM_CLEAR(ga_impl.ga_data);
@@ -2759,9 +2956,12 @@ early_ret:
 	if (have_new)
 	    // The return type of new() is an object of class "cl"
 	    class_func->uf_ret_type->tt_class = cl;
-	else if ((is_class || is_enum) && !is_abstract && !have_new)
-	    // No new() method was defined, add the default constructor.
-	    add_default_constructor(cl, &classfunctions, &type_list);
+	else if ((is_class || is_enum) && !is_abstract && !have_new
+		&& add_default_constructor(cl, &classfunctions,
+							&type_list) == FAIL)
+	    // No new() method was defined, adding the default constructor
+	    // failed.
+	    goto cleanup;
 
 	// Move all the functions into the created class.
 	if (add_classfuncs_objmethods(cl, extends_cl, &classfunctions,
@@ -2772,22 +2972,23 @@ early_ret:
 
 	class_created(cl);
 
-	// Allocate a typval for each class member and initialize it.
+	// Allocate a typval for each class member and initialize it.  Keep a
+	// reference meanwhile: an initializer may drop the one from the script
+	// variable, e.g. by sourcing the script again.
+	++cl->class_refcount;
 	if ((is_class || is_enum) && cl->class_class_member_count > 0)
-	    if (add_class_members(cl, eap, &type_list) == FAIL)
-	    {
-		cl->class_type_list = type_list;
-		return;
-	    }
+	    // On failure the class is still defined, continue below.
+	    (void)add_class_members(cl, eap, &type_list);
 
 	cl->class_type_list = type_list;
 
 	if (is_enum)
 	{
 	    // clear the constructor method names, so that an enum class cannot
-	    // be instantiated
+	    // be instantiated, also when initializing the enum values failed
 	    enum_clear_constructors(cl);
 	}
+	class_unref(cl);
 
 	// TODO:
 	// - Fill hashtab with object members and methods ?
@@ -2797,11 +2998,13 @@ early_ret:
 
 cleanup:
     vim_free(extends);
-    class_unref(extends_cl);
+    // When moved to "cl", the reference is dropped when "cl" is freed.
+    if (!extends_cl_moved)
+	class_unref(extends_cl);
 
     if (intf_classes != NULL)
     {
-	for (int i = 0; i < ga_impl.ga_len; ++i)
+	for (int i = 0; i < intf_count; ++i)
 	    class_unref(intf_classes[i]);
 	vim_free(intf_classes);
     }
@@ -2810,7 +3013,7 @@ cleanup:
     for (int round = 1; round <= 2; ++round)
     {
 	garray_T *gap = round == 1 ? &classmembers : &objmembers;
-	if (gap->ga_len == 0 || gap->ga_data == NULL)
+	if (gap->ga_data == NULL)
 	    continue;
 
 	for (int i = 0; i < gap->ga_len; ++i)
@@ -2822,14 +3025,16 @@ cleanup:
 	ga_clear(gap);
     }
 
-    for (int i = 0; i < objmethods.ga_len; ++i)
+    // The functions were moved into "cl" when "ga_data" is NULL.
+    for (int i = 0; objmethods.ga_data != NULL && i < objmethods.ga_len; ++i)
     {
 	ufunc_T *uf = ((ufunc_T **)objmethods.ga_data)[i];
 	func_clear_free(uf, FALSE);
     }
     ga_clear(&objmethods);
 
-    for (int i = 0; i < classfunctions.ga_len; ++i)
+    for (int i = 0; classfunctions.ga_data != NULL
+					  && i < classfunctions.ga_len; ++i)
     {
 	ufunc_T *uf = ((ufunc_T **)classfunctions.ga_data)[i];
 	func_clear_free(uf, FALSE);
@@ -2995,23 +3200,40 @@ ex_type(exarg_T *eap)
     tv.v_type = VAR_UNKNOWN;
     if (eval_variable_import(name_start, &tv) == OK)
     {
-	if (tv.v_type == VAR_TYPEALIAS)
-	    semsg(_(e_typealias_already_exists_for_str), name_start);
-	else
-	    semsg(_(e_redefining_script_item_str), name_start);
+	dictitem_T  *di = find_var(name_start, NULL, TRUE);
+	int	    is_typealias = tv.v_type == VAR_TYPEALIAS;
+
 	clear_tv(&tv);
-	goto done;
+	// When sourcing a "noclear" script again the item can be redefined,
+	// set_var_const() takes care of that.
+	if (di == NULL || (di->di_flags & DI_FLAGS_RELOAD) == 0)
+	{
+	    if (is_typealias)
+		semsg(_(e_typealias_already_exists_for_str), name_start);
+	    else
+		semsg(_(e_redefining_script_item_str), name_start);
+	    goto done;
+	}
     }
 
-    // Create a script-local variable for the type alias.
-    if (type->tt_type != VAR_OBJECT)
+    // Create a script-local variable for the type alias.  "object<any>" has
+    // no class, it is handled like other types.
+    if (type->tt_type != VAR_OBJECT || type->tt_class == NULL)
     {
 	tv.v_type = VAR_TYPEALIAS;
 	tv.v_lock = 0;
 	tv.vval.v_typealias = ALLOC_CLEAR_ONE(typealias_T);
+	if (tv.vval.v_typealias == NULL)
+	    goto done;
 	++tv.vval.v_typealias->ta_refcount;
 	tv.vval.v_typealias->ta_name = vim_strsave(name_start);
+	if (tv.vval.v_typealias->ta_name == NULL)
+	{
+	    vim_free(tv.vval.v_typealias);
+	    goto done;
+	}
 	tv.vval.v_typealias->ta_type = type;
+	tv.vval.v_typealias->ta_depth = parse_type_depth();
     }
     else
     {
@@ -3073,6 +3295,13 @@ get_member_tv(
     }
     else
     {
+	if (cl->class_members_tv[m_idx].v_type == VAR_UNKNOWN)
+	{
+	    // used by the initializer of an earlier class variable
+	    semsg(_(e_class_variable_str_used_before_initialized),
+							   m->ocm_name.string);
+	    return FAIL;
+	}
 	copy_tv(&cl->class_members_tv[m_idx], rettv);
 	set_tv_type(rettv, m->ocm_type);
 	class_unref(cl);
@@ -3846,14 +4075,34 @@ class_get_selfrefs(class_T *cl)
 {
     int		self_refs = 0;
     typval_T	*tv;
+    int		values_idx = -1;
+
+    // When defining the class failed the values may not have been created.
+    if (cl->class_members_tv == NULL)
+	return 0;
+
+    // The enum values before the "values" class variable are also
+    // referenced from that List, but only when it was created.
+    if (IS_ENUM(cl))
+    {
+	for (int i = 0; i < cl->class_class_member_count; ++i)
+	{
+	    if (cl->class_members_tv[i].v_type == VAR_LIST
+		    && STRCMP(cl->class_class_members[i].ocm_name.string,
+							      "values") == 0)
+	    {
+		values_idx = i;
+		break;
+	    }
+	}
+    }
 
     for (int i = 0; i < cl->class_class_member_count; ++i)
     {
 	tv = &cl->class_members_tv[i];
 	if (tv->v_type == VAR_OBJECT && tv->vval.v_object != NULL
 		&& tv->vval.v_object->obj_class == cl
-		&& (tv->vval.v_object->obj_refcount == 1
-		    || (IS_ENUM(cl) && tv->vval.v_object->obj_refcount == 2)))
+		&& tv->vval.v_object->obj_refcount == (i < values_idx ? 2 : 1))
 	    self_refs++;
     }
 
@@ -3868,6 +4117,9 @@ class_get_selfrefs(class_T *cl)
     static int
 can_free_enum(class_T *cl)
 {
+    // When defining the enum failed the values may not have been created.
+    if (cl->class_members_tv == NULL)
+	return TRUE;
     for (int i = 0; i < cl->class_class_member_count; ++i)
     {
 	typval_T	*tv = &cl->class_members_tv[i];
@@ -3879,11 +4131,6 @@ can_free_enum(class_T *cl)
 	    // If all of those members are no longer referenced, then the enum
 	    // may be freed.
 	    return TRUE;
-
-	// With ":source ++dryrun" the enum values were not created.
-	if (tv->v_type == VAR_OBJECT ? tv->vval.v_object == NULL
-						   : tv->vval.v_list == NULL)
-	    continue;
 
 	if (tv->v_type == VAR_LIST
 		&& tv->vval.v_list->lv_type->tt_member->tt_type == VAR_OBJECT

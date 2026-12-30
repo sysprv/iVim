@@ -82,7 +82,11 @@ blob_copy(blob_T *orig)
 	copy->bv_ga.ga_data =
 	    vim_memsave(orig->bv_ga.ga_data, len);
 	if (copy->bv_ga.ga_data == NULL)
-	    len = 0;
+	{
+	    // Out of memory: don't return an empty copy as if it was a copy.
+	    vim_free(copy);
+	    return NULL;
+	}
     }
     copy->bv_ga.ga_len = len;
     copy->bv_ga.ga_maxlen = len;
@@ -253,6 +257,8 @@ read_blob(FILE *fd, typval_T *rettv, off_T offset, off_T size_arg)
     int
 write_blob(FILE *fd, blob_T *blob)
 {
+    if (blob->bv_ga.ga_len == 0)	// empty Blob
+	return OK;
     if (fwrite(blob->bv_ga.ga_data, 1, blob->bv_ga.ga_len, fd)
 						  < (size_t)blob->bv_ga.ga_len)
     {
@@ -617,12 +623,12 @@ blob_remove(typval_T *argvars, typval_T *rettv, char_u *arg_errmsg)
     newblob = blob_alloc();
     if (newblob == NULL)
 	return;
-    newblob->bv_ga.ga_len = end - idx + 1;
     if (ga_grow(&newblob->bv_ga, end - idx + 1) == FAIL)
     {
-	vim_free(newblob);
+	blob_free(newblob);
 	return;
     }
+    newblob->bv_ga.ga_len = end - idx + 1;
     p = (char_u *)b->bv_ga.ga_data;
     mch_memmove((char_u *)newblob->bv_ga.ga_data, p + idx,
 	    (size_t)(end - idx + 1));
@@ -652,7 +658,8 @@ blob_filter_map(
     typval_T	tv;
     varnumber_T	val;
     blob_T	*b_ret;
-    int		idx = 0;
+    int		len;
+    int		kept = 0;
     int		rem;
     typval_T	newtv;
     funccall_T	*fc;
@@ -686,14 +693,21 @@ blob_filter_map(
     // Create one funccall_T for all eval_expr_typval() calls.
     fc = eval_expr_get_funccal(expr, &newtv);
 
-    for (i = 0; i < b->bv_ga.ga_len; i++)
+    // Visit only the bytes present now.  A callback that unlocks the Blob
+    // can change it: stop at its new end.  filter() moves each kept byte
+    // once and removes the others at the end.  Until then a callback sees
+    // the Blob half-compacted: the kept bytes at the front, then stale bytes
+    // up to index "i", then the bytes not visited yet.  That is acceptable,
+    // changing the Blob from the callback is unusual, it only has to be safe.
+    len = b->bv_ga.ga_len;
+    for (i = 0; i < len; i++)
     {
 	tv.v_type = VAR_NUMBER;
 	val = blob_get(b, i);
 	tv.vval.v_number = val;
-	set_vim_var_nr(VV_KEY, idx);
+	set_vim_var_nr(VV_KEY, i);
 	if (filter_map_one(&tv, expr, filtermap, fc, &newtv, &rem) == FAIL
-		|| did_emsg)
+		|| did_emsg || i >= b->bv_ga.ga_len)
 	    break;
 	if (filtermap != FILTERMAP_FOREACH)
 	{
@@ -705,20 +719,27 @@ blob_filter_map(
 	    }
 	    if (filtermap != FILTERMAP_FILTER)
 	    {
-		if (newtv.vval.v_number != val)
+		if (newtv.vval.v_number != val && i < b_ret->bv_ga.ga_len)
 		    blob_set(b_ret, i, newtv.vval.v_number);
 	    }
-	    else if (rem)
-	    {
-		char_u *p = (char_u *)blob_arg->bv_ga.ga_data;
-
-		mch_memmove(p + i, p + i + 1,
-			    (size_t)b->bv_ga.ga_len - i - 1);
-		--b->bv_ga.ga_len;
-		--i;
-	    }
+	    else if (!rem)
+		blob_set(b, kept++, blob_get(b, i));
 	}
-	++idx;
+    }
+
+    if (filtermap == FILTERMAP_FILTER && kept < i)
+    {
+	// Keep the bytes that were not visited: after an error, or added by
+	// the callback.
+	if (b->bv_ga.ga_len > i)
+	{
+	    char_u *p = (char_u *)b->bv_ga.ga_data;
+
+	    mch_memmove(p + kept, p + i, (size_t)(b->bv_ga.ga_len - i));
+	    b->bv_ga.ga_len -= i - kept;
+	}
+	else if (b->bv_ga.ga_len > kept)
+	    b->bv_ga.ga_len = kept;
     }
 
     b->bv_lock = prev_lock;
@@ -975,18 +996,32 @@ f_blob2list(typval_T *argvars, typval_T *rettv)
 {
     blob_T	*blob;
     list_T	*l;
-    long	i;
-
-    if (rettv_list_alloc(rettv) == FAIL)
-	return;
+    int		i, len;
+    typval_T	tv;
 
     if (check_for_blob_arg(argvars, 0) == FAIL)
+    {
+	(void)rettv_list_alloc(rettv);
 	return;
+    }
 
     blob = argvars->vval.v_blob;
-    l = rettv->vval.v_list;
-    for (i = 0; i < (long)blob_len(blob); i++)
-	list_append_number(l, blob_get(blob, (int)i));
+    len = blob_len(blob);
+    l = list_alloc_with_items(len);
+    if (l == NULL)
+    {
+	rettv_list_set(rettv, NULL);
+	return;
+    }
+    rettv_list_set(rettv, l);
+
+    tv.v_type = VAR_NUMBER;
+    tv.v_lock = 0;
+    for (i = 0; i < len; i++)
+    {
+	tv.vval.v_number = blob_get(blob, i);
+	list_set_item(l, i, &tv);
+    }
 }
 
 /*
@@ -1010,6 +1045,10 @@ f_list2blob(typval_T *argvars, typval_T *rettv)
     if (l == NULL)
 	return;
 
+    // The result has one byte per list item; reserve all space at once.
+    if (ga_grow(&blob->bv_ga, list_len(l)) == FAIL)
+	return;
+
     CHECK_LIST_MATERIALIZE(l);
     FOR_ALL_LIST_ITEMS(l, li)
     {
@@ -1025,7 +1064,7 @@ f_list2blob(typval_T *argvars, typval_T *rettv)
 	    ga_clear(&blob->bv_ga);
 	    return;
 	}
-	ga_append(&blob->bv_ga, n);
+	((char_u *)blob->bv_ga.ga_data)[blob->bv_ga.ga_len++] = (char_u)n;
     }
 }
 

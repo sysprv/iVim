@@ -51,6 +51,8 @@ typedef struct {
 					// else NULL if we don't.
     vwl_data_offer_T	*offer;		// Current offer for the selection
 
+    bool		new_offer;	// Set to true every time there is a new
+					// data offer.
     bool		own_success;	// Used by clip_wl_own_selection()
     bool		available;	// If selection is ready to serve/use
 
@@ -87,6 +89,7 @@ clip_wl_T clip_wl;
 
 static void
 clip_wl_receive_data(Clipboard_T *cbd, const char *mime_type, int fd);
+static bool clip_wl_need_request(Clipboard_T *cbd);
 static void clip_wl_request_selection(Clipboard_T *cbd);
 static int clip_wl_own_selection(Clipboard_T *cbd);
 static void clip_wl_lose_selection(Clipboard_T *cbd);
@@ -512,7 +515,7 @@ clip_invert_rectangle(
 	gui_mch_invert_rectangle(row, col, height, width);
     else
 # endif
-	screen_draw_rectangle(row, col, height, width, invert);
+	screen_draw_rectangle(row, col, height, width, invert, FALSE);
 # ifdef FEAT_PROP_POPUP
     screen_zindex = 0;
 # endif
@@ -1155,6 +1158,8 @@ clip_copy_modeless_selection(int both UNUSED)
 	len *= 2;	// max. 2 bytes per display cell
     else if (enc_utf8)
 	len *= MB_MAXBYTES;
+    // A newline is added after each row
+    len += row2 - row1 + 2;
     buffer = alloc(len);
     if (buffer == NULL)	    // out of memory
 	return;
@@ -1231,7 +1236,6 @@ clip_copy_modeless_selection(int both UNUSED)
 	    {
 		int	off;
 		int	i;
-		int	ci;
 
 		off = LineOffset[row];
 		for (i = start_col; i < end_col; ++i)
@@ -1241,17 +1245,8 @@ clip_copy_modeless_selection(int both UNUSED)
 		    if (ScreenLinesUC[off + i] == 0)
 			*bufp++ = ScreenLines[off + i];
 		    else
-		    {
-			bufp += utf_char2bytes(ScreenLinesUC[off + i], bufp);
-			for (ci = 0; ci < Screen_mco; ++ci)
-			{
-			    // Add a composing character.
-			    if (ScreenLinesC[ci][off + i] == 0)
-				break;
-			    bufp += utf_char2bytes(ScreenLinesC[ci][off + i],
-									bufp);
-			}
-		    }
+			// Includes the composing characters.
+			bufp += utfc_char2bytes(off + i, bufp);
 		    // Skip right half of double-wide character.
 		    if (ScreenLines[off + i + 1] == 0)
 			++i;
@@ -1911,8 +1906,9 @@ clip_x11_set_selection(Clipboard_T *cbd UNUSED)
 
 # endif
 
-# if (defined(FEAT_XCLIPBOARD) || defined(FEAT_GUI_X11) || defined(FEAT_GUI_GTK)) \
-	&& !defined(USE_GTK4)
+// Must also check FEAT_X11, because GTK4 GUI with X11 support has FEAT_GUI_GTK
+# if (defined(FEAT_XCLIPBOARD) || defined(FEAT_GUI_X11) || \
+	defined(FEAT_GUI_GTK)) && (defined(FEAT_X11) || !defined(USE_GTK4))
 /*
  * Get the contents of the X CUT_BUFFER0 and put it in "cbd".
  */
@@ -2146,6 +2142,12 @@ clip_get_selection(Clipboard_T *cbd)
     }
     else if (!is_clipboard_needs_update())
     {
+# ifdef FEAT_WAYLAND_CLIPBOARD
+	// If current data offer has not changed, then do nothing, the clipboard
+	// register should be up to date.
+	if (clipmethod == CLIPMETHOD_WAYLAND && !clip_wl_need_request(cbd))
+	    return;
+# endif
 	clip_free_selection(cbd);
 
 	// Try to get selected text from another window
@@ -2381,6 +2383,8 @@ vwl_data_device_listener_event_selection(
     // Destroy previous offer if any, it is now invalid
     vwl_data_offer_destroy(sel->offer);
 
+    sel->new_offer = true;
+
     // There are two cases when sel->offer is NULL
     // 1. No one owns the selection
     // 2. We own the selection (we'll just access the register directly)
@@ -2396,7 +2400,6 @@ vwl_data_device_listener_event_selection(
     // Save offer. When we want to request data, then we'll actually call the
     // receive method.
     sel->offer = offer;
-
 }
 
     static void
@@ -2427,6 +2430,7 @@ vwl_data_device_listener_event_finished(
     vwl_data_source_destroy(sel->source);
     vwl_data_offer_destroy(sel->offer);
     sel->available = FALSE;
+    sel->new_offer = true;
 
     vwl_data_device_destroy(device);
 }
@@ -2450,6 +2454,9 @@ clip_init_wayland(void)
 	return FAIL;
 
     memset(&clip_wl, 0, sizeof(clip_wl));
+
+    clip_wl.regular.new_offer = true;
+    clip_wl.primary.new_offer = true;
 
     clip_wl.seat = vwl_connection_get_seat(wayland_ct, (char *)p_wse);
 
@@ -2664,6 +2671,24 @@ clip_wl_receive_data(Clipboard_T *cbd, const char *mime_type, int fd)
 }
 
 /*
+ * Return true if current data offer has changed.
+ */
+    static bool
+clip_wl_need_request(Clipboard_T *cbd)
+{
+    clip_wl_selection_T *sel = clip_wl_get_selection_from_cbd(cbd);
+
+    if (wayland_ct == NULL)
+	// So that when the connection is back up, we don't ignore data requests
+	return true;
+
+    if (vwl_connection_roundtrip(wayland_ct) == FAIL)
+	return true;
+
+    return sel->new_offer;
+}
+
+/*
  * Get the current selection and fill the respective register for cbd with the
  * data.
  */
@@ -2685,7 +2710,10 @@ clip_wl_request_selection(Clipboard_T *cbd)
 	goto clear;
 
     if (sel->offer == NULL)
+    {
+	sel->new_offer = false;
 	goto clear;
+    }
 
     mime_types_len = sel->offer->mime_types.ga_len;
     mime_types = sel->offer->mime_types.ga_data;
@@ -2709,8 +2737,10 @@ clip_wl_request_selection(Clipboard_T *cbd)
 		   // closes their end we receive an EOF.
 
     if (vwl_connection_flush(wayland_ct) >= 0)
+    {
 	clip_wl_receive_data(cbd, chosen_mime, fds[0]);
-
+	sel->new_offer = false;
+    }
     close(fds[0]);
 
     return;
@@ -2905,11 +2935,16 @@ clip_wl_lose_selection(Clipboard_T *cbd)
 {
     clip_wl_selection_T *sel = clip_wl_get_selection_from_cbd(cbd);
 
+    sel->new_offer = true;
     if (!sel->available)
 	return;
 
     vwl_data_source_destroy(sel->source);
     sel->source = NULL;
+
+    // Always flush the display. This is because suspending Vim does
+    // not flush the display.
+    (void)vwl_connection_flush(wayland_ct);
 }
 
 /*
@@ -3548,6 +3583,7 @@ clip_provider_paste(char_u *reg, char_u *provider)
     if (ret == FAIL)
 	goto exit;
     else if (rettv.v_type == VAR_TUPLE
+	    && rettv.vval.v_tuple != NULL
 	    && TUPLE_LEN(rettv.vval.v_tuple) == 2
 	    && TUPLE_ITEM(rettv.vval.v_tuple, 0)->v_type == VAR_STRING
 	    && TUPLE_ITEM(rettv.vval.v_tuple, 1)->v_type == VAR_LIST)
@@ -3556,6 +3592,7 @@ clip_provider_paste(char_u *reg, char_u *provider)
 	lines = TUPLE_ITEM(rettv.vval.v_tuple, 1)->vval.v_list;
     }
     else if (rettv.v_type == VAR_LIST
+	    && rettv.vval.v_list != NULL
 	    && rettv.vval.v_list->lv_len == 2
 	    && rettv.vval.v_list->lv_first->li_tv.v_type == VAR_STRING
 	    && rettv.vval.v_list->lv_first->li_next->li_tv.v_type == VAR_LIST)
@@ -3613,7 +3650,7 @@ clip_provider_paste(char_u *reg, char_u *provider)
 	}
 	*curval++ = NULL;
 
-	if (*reg_type != NUL && (STRLEN(reg_type) == 0
+	if (reg_type != NULL && *reg_type != NUL && (STRLEN(reg_type) == 0
 		|| get_yank_type(&reg_type, &yank_type, &block_len) == FAIL))
 	{
 	    emsg(e_invalid_argument);

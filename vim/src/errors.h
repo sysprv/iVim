@@ -269,6 +269,8 @@ EXTERN char e_missing_colon_after_questionmark[]
 	INIT(= N_("E109: Missing ':' after '?'"));
 EXTERN char e_missing_closing_paren[]
 	INIT(= N_("E110: Missing ')'"));
+EXTERN char e_missing_closing_paren_str[]
+	INIT(= N_("E110: Missing ')': %s"));
 EXTERN char e_missing_closing_square_brace[]
 	INIT(= N_("E111: Missing ']'"));
 EXTERN char e_option_name_missing_str[]
@@ -1189,7 +1191,8 @@ EXTERN char e_invalid_argument_str[]
 	INIT(= N_("E475: Invalid argument: %s"));
 EXTERN char e_invalid_value_for_argument_str[]
 	INIT(= N_("E475: Invalid value for argument %s"));
-#if defined(FEAT_JOB_CHANNEL) || defined(FEAT_PROP_POPUP) || defined(FEAT_EVAL)
+#if defined(FEAT_JOB_CHANNEL) || defined(FEAT_PROP_POPUP) \
+	|| defined(FEAT_EVAL) || defined(FEAT_IMAGE)
 EXTERN char e_invalid_value_for_argument_str_str[]
 	INIT(= N_("E475: Invalid value for argument %s: %s"));
 #endif
@@ -2635,8 +2638,9 @@ EXTERN char e_reduce_of_an_empty_str_with_no_initial_value[]
 #endif
 EXTERN char e_scriptversion_not_supported_nr[]
 	INIT(= N_("E999: scriptversion not supported: %d"));
-// E1000 unused
 #ifdef FEAT_EVAL
+EXTERN char e_cannot_declare_an_environment_variable_str[]
+	INIT(= N_("E1000: Cannot declare an environment variable: %s"));
 EXTERN char e_variable_not_found_str[]
 	INIT(= N_("E1001: Variable not found: %s"));
 EXTERN char e_syntax_error_at_str[]
@@ -2673,8 +2677,6 @@ EXTERN char e_name_expected_str[]
 	INIT(= N_("E1015: Name expected: %s"));
 EXTERN char e_cannot_declare_a_scope_variable_str[]
 	INIT(= N_("E1016: Cannot declare a %s variable: %s"));
-EXTERN char e_cannot_declare_an_environment_variable_str[]
-	INIT(= N_("E1016: Cannot declare an environment variable: %s"));
 EXTERN char e_variable_already_declared_str[]
 	INIT(= N_("E1017: Variable already declared: %s"));
 EXTERN char e_cannot_assign_to_constant_str[]
@@ -2866,7 +2868,8 @@ PLURAL_MSG(e_one_argument_too_many, "E1106: One argument too many",
 
 EXTERN char e_string_list_dict_or_blob_required[]
 	INIT(= N_("E1107: String, List, Dict or Blob required"));
-// E1108 unused
+EXTERN char e_cannot_flatten_list_that_contains_itself[]
+	INIT(= N_("E1108: Cannot flatten a List that contains itself"));
 EXTERN char e_list_item_nr_is_not_list[]
 	INIT(= N_("E1109: List item %d is not a List"));
 EXTERN char e_list_item_nr_does_not_contain_3_numbers[]
@@ -3146,8 +3149,7 @@ EXTERN char e_string_list_tuple_or_dict_required_for_argument_nr[]
 	INIT(= N_("E1225: String, List, Tuple or Dictionary required for argument %d"));
 EXTERN char e_list_or_blob_required_for_argument_nr[]
 	INIT(= N_("E1226: List or Blob required for argument %d"));
-EXTERN char e_list_or_dict_required_for_argument_nr[]
-	INIT(= N_("E1227: List or Dictionary required for argument %d"));
+// E1227 unused
 EXTERN char e_list_dict_or_blob_required_for_argument_nr[]
 	INIT(= N_("E1228: List, Dictionary or Blob required for argument %d"));
 EXTERN char e_expected_dictionary_for_using_key_str_but_got_str[]
@@ -3216,8 +3218,7 @@ EXTERN char e_argument_of_str_must_be_list_string_dictionary_or_blob[]
 	INIT(= N_("E1250: Argument of %s must be a List, String, Dictionary or Blob"));
 EXTERN char e_list_tuple_dict_blob_or_string_required_for_argument_nr[]
 	INIT(= N_("E1251: List, Tuple, Dictionary, Blob or String required for argument %d"));
-EXTERN char e_string_list_or_blob_required_for_argument_nr[]
-	INIT(= N_("E1252: String, List or Blob required for argument %d"));
+// E1252 unused
 EXTERN char e_string_list_tuple_or_blob_required_for_argument_nr[]
 	INIT(= N_("E1253: String, List, Tuple or Blob required for argument %d"));
 EXTERN char e_cannot_use_script_variable_in_for_loop[]
@@ -3628,8 +3629,14 @@ EXTERN char e_interface_can_only_be_used_in_script[]
 	INIT(= N_("E1436: Interface can only be used in a script"));
 EXTERN char e_can_only_compare_object_with_object[]
 	INIT(= N_("E1437: Can only compare Object with Object"));
+EXTERN char e_type_var_count_of_method_str_differs_from_interface_str[]
+	INIT(= N_("E1438: Number of type variables of method \"%s\" differs from interface \"%s\""));
+EXTERN char e_type_nested_too_deep[]
+	INIT(= N_("E1439: Type nested too deep"));
+EXTERN char e_class_variable_str_used_before_initialized[]
+	INIT(= N_("E1440: Class variable \"%s\" used before it is initialized"));
 #endif
-// E1438 - E1499 unused (reserved for Vim9 class support)
+// E1441 - E1499 unused (reserved for Vim9 class support)
 EXTERN char e_cannot_mix_positional_and_non_positional_str[]
 	INIT(= N_("E1500: Cannot mix positional and non-positional arguments: %s"));
 EXTERN char e_fmt_arg_nr_unused_str[]
@@ -3831,4 +3838,22 @@ EXTERN char e_not_started_with_stdio_channel[]
 	INIT(= N_("E1582: Not started with --stdio-channel"));
 EXTERN char e_cannot_open_stdio_channel[]
 	INIT(= N_("E1583: Cannot open stdio channel"));
+#endif
+#ifdef FEAT_IMAGE
+EXTERN char e_invalid_image_dimensions[]
+	INIT(= N_("E1584: Image dimensions are invalid"));
+EXTERN char e_no_image_backend_available[]
+	INIT(= N_("E1585: No image backend available"));
+EXTERN char e_changing_image_backend_failed[]
+	INIT(= N_("E1586: Failed changing image backends"));
+EXTERN char e_image_id_nr_does_not_exist[]
+	INIT(= N_("E1587: Image ID %d does not exist"));
+#endif
+#ifdef FEAT_EVAL
+EXTERN char e_comparison_operators_cannot_be_chained_str[]
+	INIT(= N_("E1588: Comparison operators cannot be chained, use parentheses: %s"));
+#endif
+#if defined(FEAT_SOCKETSERVER) && !defined(MSWIN)
+EXTERN char e_unsafe_socket_directory_str[]
+	INIT(= N_("E1589: Socket directory is not safe to use: %s"));
 #endif

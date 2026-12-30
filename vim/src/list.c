@@ -776,6 +776,7 @@ list_insert(list_T *l, listitem_T *ni, listitem_T *item)
 list_append_new_item(list_T *l)
 {
     typval_T	tv;
+    int		ret;
 
     if (l->lv_type != NULL && l->lv_type->tt_member != NULL)
 	tv.v_type = l->lv_type->tt_member->tt_type;
@@ -823,7 +824,12 @@ list_append_new_item(list_T *l)
     if (l->lv_type != NULL && l->lv_type->tt_member != NULL)
 	set_tv_type(&tv, l->lv_type->tt_member);
 
-    return list_append_tv(l, &tv);
+    ret = list_append_tv(l, &tv);
+    // list_append_tv() makes a copy, alloc_object() already added a
+    // reference, the other values are not referenced yet.
+    if (tv.v_type == VAR_OBJECT)
+	clear_tv(&tv);
+    return ret;
 }
 
 /*
@@ -841,9 +847,14 @@ check_range_index_one(list_T *l, long *n1, int can_append, int quiet)
 	return li;
 
     // Vim9: Allow for adding an item at the end.
-    if (can_append && in_vim9script()
-	    && *n1 == l->lv_len && l->lv_lock == 0)
+    if (can_append && in_vim9script() && *n1 == l->lv_len)
     {
+	if (l->lv_lock != 0)
+	{
+	    if (!quiet)
+		emsg(_(e_cannot_change_locked_list));
+	    return NULL;
+	}
 	if (list_append_new_item(l) == FAIL)
 	    return NULL;
 	li = list_find_index(l, n1);
@@ -871,6 +882,14 @@ check_range_index_two(
 	long	    *n2,
 	int	    quiet)
 {
+    if (*n1 < 0)
+    {
+	if (l->lv_u.mat.lv_idx_item == li1)
+	    *n1 = l->lv_u.mat.lv_idx;
+	else
+	    *n1 = list_idx_of_item(l, li1);
+    }
+
     if (*n2 < 0)
     {
 	listitem_T	*ni = list_find(l, *n2);
@@ -881,12 +900,11 @@ check_range_index_two(
 		semsg(_(e_list_index_out_of_range_nr), *n2);
 	    return FAIL;
 	}
-	*n2 = list_idx_of_item(l, ni);
+	// list_find() caches the normalized index.
+	*n2 = l->lv_u.mat.lv_idx;
     }
 
     // Check that n2 isn't before n1.
-    if (*n1 < 0)
-	*n1 = list_idx_of_item(l, li1);
     if (*n2 < *n1)
     {
 	if (!quiet)
@@ -986,6 +1004,42 @@ list_assign_range(
     return OK;
 }
 
+// Lists that contain the List being checked by list_contains_itself().
+typedef struct flatten_stack_S flatten_stack_T;
+struct flatten_stack_S
+{
+    list_T	    *fs_list;
+    flatten_stack_T *fs_prev;
+};
+
+/*
+ * Return true if "l", or a List in it at any depth, contains one of the Lists
+ * it is in.  "stack" has the Lists that contain "l".
+ */
+    static bool
+list_contains_itself(list_T *l, flatten_stack_T *stack)
+{
+    flatten_stack_T entry;
+    flatten_stack_T *s;
+    listitem_T	    *li;
+
+    for (s = stack; s != NULL; s = s->fs_prev)
+	if (s->fs_list == l)
+	    return true;
+
+    // A List from range() only has Numbers.
+    if (l->lv_first == &range_list_item)
+	return false;
+
+    entry.fs_list = l;
+    entry.fs_prev = stack;
+    FOR_ALL_LIST_ITEMS(l, li)
+	if (li->li_tv.v_type == VAR_LIST && li->li_tv.vval.v_list != NULL
+		&& list_contains_itself(li->li_tv.vval.v_list, &entry))
+	    return true;
+    return false;
+}
+
 /*
  * Flatten up to "maxitems" in "list", starting at "first" to depth "maxdepth".
  * When "first" is NULL use the first item.
@@ -1021,14 +1075,15 @@ list_flatten(list_T *list, listitem_T *first, long maxitems, long maxdepth)
 	    vimlist_remove(list, item, item);
 	    if (list_extend(list, itemlist, next) == FAIL)
 	    {
-		list_free_item(list, item);
+		// put the item back
+		list_insert(list, item, next);
 		return;
 	    }
 
 	    if (maxdepth > 0)
 		list_flatten(list, item->li_prev == NULL
 				     ? list->lv_first : item->li_prev->li_next,
-				itemlist->lv_len, maxdepth - 1);
+				list_len(itemlist), maxdepth - 1);
 	    clear_tv(&item->li_tv);
 	    list_free_item(list, item);
 	}
@@ -1074,15 +1129,25 @@ flatten_common(typval_T *argvars, typval_T *rettv, int make_copy)
     }
 
     l = argvars[0].vval.v_list;
-    rettv->v_type = VAR_LIST;
-    rettv->vval.v_list = l;
-    if (l == NULL)
+
+    // Without {maxdepth} a List that contains itself would never be done.
+    if (l != NULL && argvars[1].v_type == VAR_UNKNOWN
+					      && list_contains_itself(l, NULL))
+    {
+	emsg(_(e_cannot_flatten_list_that_contains_itself));
 	return;
+    }
+
+    if (l == NULL)
+    {
+	rettv->v_type = VAR_LIST;
+	rettv->vval.v_list = NULL;
+	return;
+    }
 
     if (make_copy)
     {
 	l = list_copy(l, FALSE, TRUE, get_copyID());
-	rettv->vval.v_list = l;
 	if (l == NULL)
 	    return;
 	// The type will change.
@@ -1091,11 +1156,18 @@ flatten_common(typval_T *argvars, typval_T *rettv, int make_copy)
     }
     else
     {
+	// Do not touch "rettv" before the lock check: on failure "rettv"
+	// must stay VAR_UNKNOWN, since the caller unconditionally calls
+	// clear_tv() on it, which must not drop a reference to "l" that
+	// was never taken.
 	if (value_check_lock(l->lv_lock,
 				     (char_u *)N_("flatten() argument"), TRUE))
 	    return;
 	++l->lv_refcount;
     }
+
+    rettv->v_type = VAR_LIST;
+    rettv->vval.v_list = l;
 
     list_flatten(l, NULL, l->lv_len, maxdepth);
 }
@@ -1552,10 +1624,12 @@ list_join_inner(
     // Stringify each item in the list.
     CHECK_LIST_MATERIALIZE(l);
     // Lock the list, the string() method of an object item could remove the
-    // item the loop is standing on.
+    // item the loop is standing on.  Also set VAR_FIXED, ":unlockvar" only
+    // resets VAR_LOCKED.
     prev_lock = l->lv_lock;
     if (l->lv_lock == 0)
 	l->lv_lock = VAR_LOCKED;
+    l->lv_lock |= VAR_FIXED;
     for (item = l->lv_first; item != NULL && !got_int; item = item->li_next)
     {
 	s.string = echo_string_core(&item->li_tv, &tofree, numbuf, copyID,
@@ -1569,7 +1643,12 @@ list_join_inner(
 	s.length = STRLEN(s.string);
 	sumlen += (long)s.length;
 
-	(void)ga_grow(join_gap, 1);
+	if (ga_grow(join_gap, 1) == FAIL)
+	{
+	    vim_free(tofree);
+	    l->lv_lock = prev_lock;
+	    return FAIL;
+	}
 	p = ((join_T *)join_gap->ga_data) + (join_gap->ga_len++);
 	if (tofree != NULL || s.string != numbuf)
 	{
@@ -1985,7 +2064,14 @@ f_tuple2list(typval_T *argvars, typval_T *rettv)
 
     l = rettv->vval.v_list;
     for (int i = 0; i < tuple_len(tuple); i++)
-	list_append_tv(l, TUPLE_ITEM(tuple, i));
+	if (list_append_tv(l, TUPLE_ITEM(tuple, i)) == FAIL)
+	{
+	    // out of memory
+	    clear_tv(rettv);
+	    rettv->v_type = VAR_NUMBER;
+	    rettv->vval.v_number = 0;
+	    return;
+	}
 }
 
 /*
@@ -2058,18 +2144,21 @@ list_remove(typval_T *argvars, typval_T *rettv, char_u *arg_errmsg)
 
     if (l->lv_with_items > 0)
     {
-	// need to copy the list items and move the value
+	listitem_T	*next;
+
+	// Need to copy the list items and move the value.  Some items may
+	// have been allocated separately, these need to be freed.
 	while (item != NULL)
 	{
 	    li = listitem_alloc();
 	    if (li == NULL)
 		return;
+	    next = item == item2 ? NULL : item->li_next;
 	    li->li_tv = item->li_tv;
 	    init_tv(&item->li_tv);
 	    list_append(rl, li);
-	    if (item == item2)
-		break;
-	    item = item->li_next;
+	    list_free_item(l, item);
+	    item = next;
 	}
     }
     else
@@ -2163,7 +2252,7 @@ item_compare(const void *s1, const void *s2)
 
 	res = n1 == n2 ? 0 : n1 > n2 ? 1 : -1;
 	if (res == 0 && !sortinfo->item_compare_keep_zero)
-	    res = si1->idx > si2->idx ? 1 : -1;
+	    res = si1->idx == si2->idx ? 0 : si1->idx > si2->idx ? 1 : -1;
 	return res;
     }
 
@@ -2210,7 +2299,7 @@ item_compare(const void *s1, const void *s2)
     // When the result would be zero, compare the item indexes.  Makes the
     // sort stable.
     if (res == 0 && !sortinfo->item_compare_keep_zero)
-	res = si1->idx > si2->idx ? 1 : -1;
+	res = si1->idx == si2->idx ? 0 : si1->idx > si2->idx ? 1 : -1;
 
     vim_free(tofree1);
     vim_free(tofree2);
@@ -2271,7 +2360,7 @@ item_compare2(const void *s1, const void *s2)
     // When the result would be zero, compare the pointers themselves.  Makes
     // the sort stable.
     if (res == 0 && !sortinfo->item_compare_keep_zero)
-	res = si1->idx > si2->idx ? 1 : -1;
+	res = si1->idx == si2->idx ? 0 : si1->idx > si2->idx ? 1 : -1;
 
     return res;
 }
@@ -2431,6 +2520,8 @@ do_uniq(list_T *l, sortinfo_T *info)
 	    else
 		l->lv_u.mat.lv_last = ptrs[i].item;
 	    list_fix_watch(l, li);
+	    // The cached index item may be freed or have moved.
+	    l->lv_u.mat.lv_idx_item = NULL;
 	    listitem_free(l, li);
 	    l->lv_len--;
 	}
@@ -2543,6 +2634,7 @@ do_sort_uniq(typval_T *argvars, typval_T *rettv, int sort)
     sortinfo_T	*old_sortinfo;
     sortinfo_T	info;
     long	len;
+    int		prev_lock;
 
     if (in_vim9script()
 	    && (check_for_list_arg(argvars, 0) == FAIL
@@ -2579,10 +2671,16 @@ do_sort_uniq(typval_T *argvars, typval_T *rettv, int sort)
     if (parse_sort_uniq_args(argvars, &info) == FAIL)
 	goto theend;
 
+    // A user-supplied compare function could otherwise add, remove or
+    // reorder items while do_sort() or do_uniq() still hold pointers into
+    // the list, causing them to use an already freed list item.
+    prev_lock = l->lv_lock;
+    l->lv_lock = VAR_FIXED;
     if (sort)
 	do_sort(l, &info);
     else
 	do_uniq(l, &info);
+    l->lv_lock = prev_lock;
 
 theend:
     sortinfo = old_sortinfo;
@@ -2703,8 +2801,11 @@ list_filter_map(
     // set_vim_var_nr() doesn't set the type
     set_vim_var_type(VV_KEY, VAR_NUMBER);
 
+    // Lock the list.  Also set VAR_FIXED, ":unlockvar" in the expression
+    // only resets VAR_LOCKED and must not allow removing items.
     if (l->lv_lock == 0)
 	l->lv_lock = VAR_LOCKED;
+    l->lv_lock |= VAR_FIXED;
 
     // Create one funccall_T for all eval_expr_typval() calls.
     fc = eval_expr_get_funccal(expr, &newtv);
@@ -2853,13 +2954,14 @@ filter_map(typval_T *argvars, typval_T *rettv, filtermap_T filtermap)
 	return;
     }
 
-    if (filtermap == FILTERMAP_MAP && in_vim9script())
+    if (filtermap == FILTERMAP_MAP)
     {
 	// Check that map() does not change the declared type of the list or
-	// dict.
+	// dict.  For a dict also in legacy script, a dict<number> created in
+	// Vim9 script may be passed to a legacy function.
 	if (argvars[0].v_type == VAR_DICT && argvars[0].vval.v_dict != NULL)
 	    type = argvars[0].vval.v_dict->dv_type;
-	else if (argvars[0].v_type == VAR_LIST
+	else if (in_vim9script() && argvars[0].v_type == VAR_LIST
 					     && argvars[0].vval.v_list != NULL)
 	    type = argvars[0].vval.v_list->lv_type;
     }
@@ -3146,7 +3248,9 @@ list_extend_func(
 	if (type != NULL && check_typval_arg_type(
 		    type, &argvars[1], func_name, 2) == FAIL)
 	    goto cleanup;
-	list_extend(l1, l2, item);
+	// Only fails when out of memory, the type was checked above.
+	if (list_extend(l1, l2, item) == FAIL)
+	    goto cleanup;
 
 theend:
 	if (is_new)
@@ -3256,11 +3360,8 @@ list_insert_func(typval_T *argvars, typval_T *rettv)
 	    l = NULL;
 	}
     }
-    if (l != NULL)
-    {
-	(void)list_insert_tv(l, &argvars[1], item);
+    if (l != NULL && list_insert_tv(l, &argvars[1], item) == OK)
 	copy_tv(&argvars[0], rettv);
-    }
 }
 
 /*

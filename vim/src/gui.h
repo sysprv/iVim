@@ -15,7 +15,7 @@
 # ifdef VMS
 #  include "gui_gtk_vms.h"
 # endif
-# ifndef USE_GTK4
+# if defined(FEAT_X11) || !defined(USE_GTK4)
 #  include <X11/Intrinsic.h>
 # endif
 # pragma GCC diagnostic push
@@ -27,12 +27,14 @@
 # pragma GCC diagnostic pop
 # ifdef USE_GTK4
 // Types used in proto files but not available without X11 headers
+#  ifndef FEAT_X11
 typedef void *Widget;
 typedef void *XtAppContext;
 typedef void  Display;
 typedef unsigned long Window;
 typedef unsigned long Atom;
-typedef GdkEvent GdkEventKey;	// GTK4: GdkEventKey merged into GdkEvent
+#  endif
+typedef GdkEvent GdkEventKey;
 # endif
 #endif
 
@@ -108,15 +110,6 @@ typedef const struct __CTFont *CTFontRef;
 							+ gui.border_offset)
 # define FILL_Y(row)	((row) * gui.char_height + gui.border_offset)
 # define Y_2_ROW(y)	(((y) - gui.border_offset) / gui.char_height)
-#endif
-#if defined(FEAT_GUI_GTK) && defined(FEAT_IMAGE)
-// Logical pixels to physical pixels
-# define LOG2PHY(l) (gui.in_use ? (double)(l) * gui.scale : (l))
- // Physical pixels to logical pixels
-# define PHY2LOG(p) (gui.in_use ? (double)(p) / gui.scale : (p))
-#else
-# define LOG2PHY(l) (l)
-# define PHY2LOG(p) (p)
 #endif
 
 // Indices for arrays of scrollbars
@@ -440,7 +433,7 @@ typedef struct Gui
 # ifdef GDK_WINDOWING_WAYLAND
     bool	is_wayland;	    // active gdk backend in gtk is wayland
 # endif
-# ifdef FEAT_IMAGE
+# if defined(FEAT_IMAGE) && defined(FEAT_GUI_GTK)
     double	scale;		    // Current scaling (may be fractional)
 # endif
 #endif	// FEAT_GUI_GTK
@@ -514,13 +507,6 @@ typedef struct Gui
 #endif
 #if defined(FEAT_GUI_GTK) && defined(USE_GTK4)
     int decor_height;
-
-    // Size of the form widget last asked for with gui_mch_set_shellsize().
-    // "pending_form_skip" counts how many allocations that do not answer it
-    // may still be ignored.
-    int pending_form_w;
-    int pending_form_h;
-    int pending_form_skip;
 
     // Used for clipboard functionality in GTK4 GUI
     GdkContentProvider *regular_provider;

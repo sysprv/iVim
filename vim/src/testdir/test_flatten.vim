@@ -87,6 +87,28 @@ func Test_flatten()
   call assert_equal([1, 11, 101, 1001], flatten(deepcopy(l4), 3))
   call assert_equal([1, 11, 101, 1001], flatten(deepcopy(l4), 4))
   call assert_equal([1, 11, 101, 1001], flatten(deepcopy(l4)))
+
+  " Without {maxdepth} a List that contains itself cannot be flattened.  This
+  " used to crash.
+  let l:x = [1]
+  let l:y = [2]
+  call add(x, y)
+  call add(y, x)
+  call assert_fails('call flatten(l:x)', 'E1108:')
+  call assert_equal([1, l:y], l:x)
+  let l:n = [1, [2, [3]]]
+  call add(l:n[1], l:n)
+  call assert_fails('call flattennew(l:n)', 'E1108:')
+  call assert_fails('call flatten(l:n)', 'E1108:')
+  call assert_equal(2, len(l:n))
+  let l:s = [1]
+  call add(l:s, l:s)
+  call assert_fails('call flatten(l:s)', 'E1108:')
+  " with {maxdepth} it works
+  call assert_equal(4, len(flattennew(l:s, 2)))
+  " the same List twice is not a problem
+  let l:z = [3]
+  call assert_equal([3, 3], flatten([l:z, [l:z]]))
 endfunc
 
 func Test_flattennew()
@@ -104,6 +126,51 @@ func Test_flattennew()
   call assert_equal([1, 11, 101, 1001], flattennew(l4, 3))
   call assert_equal([1, 11, 101, 1001], flattennew(l4, 4))
   call assert_equal([1, 11, 101, 1001], flattennew(l4))
+endfunc
+
+" flatten() on a locked list must fail without affecting the list's
+" reference count: the rettv of the failed :call is always cleared by the
+" caller, and that must not drop a reference flatten() never took.
+func Test_flatten_locked()
+  let l = [1, [2]]
+  lockvar l
+  call assert_fails('call flatten(l)', 'E741:')
+  unlockvar l
+  call assert_equal([1, [2]], l)
+  call test_garbagecollect_now()
+  call assert_equal([1, [2]], l)
+
+  const l2 = [1, [2]]
+  call assert_fails('call flatten(l2)', 'E741:')
+  call assert_equal([1, [2]], l2)
+  call test_garbagecollect_now()
+  call assert_equal([1, [2]], l2)
+endfunc
+
+" flatten() of a List with a type, passed from Vim9 script, fails without
+" changing the List.
+func Test_flatten_typed_list()
+  let lines =<< trim END
+    vim9script
+    g:inner = [1, 2]
+    var typed: list<list<number>> = [g:inner, [3]]
+    g:typed = typed
+  END
+  call writefile(lines, 'Xflattentyped.vim', 'D')
+  source Xflattentyped.vim
+  let rc = test_refcount(g:inner)
+  call assert_fails('call flatten(g:typed)', 'E1012:')
+  call assert_equal([[1, 2], [3]], g:typed)
+  call assert_true(g:typed[0] is g:inner)
+  call assert_equal(rc, test_refcount(g:inner))
+  unlet g:inner g:typed
+endfunc
+
+" flatten() of a List containing a null List must not crash.
+func Test_flatten_null_list()
+  call assert_equal([1, 2], flatten([1, test_null_list(), 2]))
+  call assert_equal([1, 2], flatten([1, [test_null_list()], 2]))
+  call assert_equal([1, 2], flattennew([1, test_null_list(), 2]))
 endfunc
 
 " vim: shiftwidth=2 sts=2 expandtab

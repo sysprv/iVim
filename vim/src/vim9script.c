@@ -14,8 +14,6 @@
 #include "vim.h"
 
 #if defined(FEAT_EVAL)
-static void declare_scriptvar_zero(char_u *name, type_T *type, int flags);
-
 /*
  * Return TRUE when currently in a script with script version smaller than
  * "max_version" or command modifiers forced it.
@@ -133,10 +131,10 @@ ex_vim9script(exarg_T *eap UNUSED)
 
 #if defined(FEAT_EVAL)
 /*
- * When in Vim9 script give an error and return FAIL.
+ * When in Vim9 script give an error (unless "silent" is true) and return FAIL.
  */
     int
-not_in_vim9(exarg_T *eap)
+not_in_vim9(exarg_T *eap, bool silent)
 {
     if (in_vim9script())
 	switch (eap->cmdidx)
@@ -144,7 +142,8 @@ not_in_vim9(exarg_T *eap)
 	    case CMD_k:
 		if (eap->addr_count > 0)
 		{
-		    emsg(_(e_no_range_allowed));
+		    if (!silent)
+			emsg(_(e_no_range_allowed));
 		    return FAIL;
 		}
 		// FALLTHROUGH
@@ -154,7 +153,8 @@ not_in_vim9(exarg_T *eap)
 	    case CMD_open:
 	    case CMD_t:
 	    case CMD_xit:
-		semsg(_(e_command_not_supported_in_vim9_script_missing_var_str), eap->cmd);
+		if (!silent)
+		    semsg(_(e_command_not_supported_in_vim9_script_missing_var_str), eap->cmd);
 		return FAIL;
 	    default: break;
 	}
@@ -418,9 +418,7 @@ handle_import(
     }
 
     // The name of the file can be an expression, which must evaluate to a
-    // string.  With ":source ++dryrun" no function is called for it.
-    if (source_dryrun && vim_strchr(arg, '(') != NULL)
-	return NULL;
+    // string.
     ret = eval0_retarg(arg, &tv, NULL, evalarg, &expr_end);
     if (ret == FAIL)
 	goto erret;
@@ -791,6 +789,7 @@ vim9_declare_scriptvar(exarg_T *eap, char_u *arg)
     char_u	    *name;
     scriptitem_T    *si = SCRIPT_ITEM(current_sctx.sc_sid);
     type_T	    *type;
+    typval_T	    init_tv;
 
     if (eap->cmdidx == CMD_final || eap->cmdidx == CMD_const)
     {
@@ -835,75 +834,39 @@ vim9_declare_scriptvar(exarg_T *eap, char_u *arg)
 	return p;
     }
 
-    declare_scriptvar_zero(name, type, 0);
-
-    vim_free(name);
-    return p;
-}
-
-/*
- * Create the variable "name" with "type" and a 0/NULL value.  "flags" can
- * have ASSIGN_CONST or ASSIGN_FINAL.
- */
-    static void
-declare_scriptvar_zero(char_u *name, type_T *type, int flags)
-{
-    typval_T	init_tv;
-
+    // Create the variable with 0/NULL value.
     CLEAR_FIELD(init_tv);
     if (type->tt_type == VAR_ANY)
 	// A variable of type "any" is not possible, just use zero instead
 	init_tv.v_type = VAR_NUMBER;
     else
 	init_tv.v_type = type->tt_type;
-    set_var_const(name, 0, type, &init_tv, FALSE, ASSIGN_INIT | flags, 0);
+    set_var_const(name, 0, type, &init_tv, FALSE, ASSIGN_INIT, 0);
+
+    vim_free(name);
+    return p;
 }
 
 /*
- * ":source ++dryrun": declare the variables of a ":var", ":const" or ":final"
- * command with "arg" pointing at the first name, without evaluating the
- * expression.  Each gets the declared type or "any", and a 0/NULL value.
+ * Return TRUE if "type" is a function type or contains one, e.g.
+ * "list<func(any): any>".
  */
-    void
-vim9_declare_dryrun(char_u *arg, int flags)
+    static int
+type_has_func(type_T *type)
 {
-    scriptitem_T    *si = SCRIPT_ITEM(current_sctx.sc_sid);
-    char_u	    *p = arg;
-    int		    in_list = *p == '[';
+    int i;
 
-    if (in_list)
-	++p;
-    for (;;)
-    {
-	char_u	*name_start;
-	char_u	*name;
-	type_T	*type = &t_any;
-
-	p = skipwhite(p);
-	if (!eval_isnamec1(*p))
-	    break;
-	name_start = p;
-	for (p = p + 1; *p != NUL && eval_isnamec(*p); MB_PTR_ADV(p))
-	    if (*p == ':' && (VIM_ISWHITE(p[1]) || p != name_start + 1))
-		break;
-	name = vim_strnsave(name_start, p - name_start);
-	if (name == NULL)
-	    break;
-	if (*p == ':')
-	{
-	    p = skipwhite(p + 1);
-	    type = parse_type(&p, &si->sn_type_list, NULL, NULL, TRUE);
-	}
-	if (type != NULL && check_reserved_name(name, FALSE) == OK)
-	    declare_scriptvar_zero(name, type, flags);
-	vim_free(name);
-	if (type == NULL || !in_list)
-	    break;
-	p = skipwhite(p);
-	if (*p != ',' && *p != ';')
-	    break;
-	++p;
-    }
+    if (type == NULL || (type->tt_flags & TTFLAG_STATIC))
+	return FALSE;
+    if (type->tt_type == VAR_FUNC || type->tt_type == VAR_PARTIAL)
+	return TRUE;
+    if (type_has_func(type->tt_member))
+	return TRUE;
+    if (type->tt_args != NULL)
+	for (i = 0; i < type->tt_argcount; ++i)
+	    if (type_has_func(type->tt_args[i]))
+		return TRUE;
+    return FALSE;
 }
 
 /*
@@ -1016,11 +979,11 @@ update_vim9_script_var(
 	}
 	if (sv->sv_flags & SVFLAG_TYPE_ALLOCATED)
 	    free_type(sv->sv_type);
-	if (*type != NULL && ((*type)->tt_type == VAR_FUNC
-					   || (*type)->tt_type == VAR_PARTIAL))
+	if (type_has_func(*type))
 	{
 	    // The type probably uses uf_type_list, which is cleared when the
 	    // function is freed, but the script variable may keep the type.
+	    // This also happens for a member type, e.g. "list<func>".
 	    // Make a copy to avoid using freed memory.
 	    sv->sv_type = alloc_type(*type);
 	    sv->sv_flags |= SVFLAG_TYPE_ALLOCATED;

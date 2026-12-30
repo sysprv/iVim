@@ -810,6 +810,32 @@ set_fencs_unicode(void)
 }
 
 /*
+ * Get the Vim/Vi default value for a number or boolean option.
+ */
+    static long
+numopt_get_default_val(int opt_idx, int cp_val)
+{
+    struct vimoption	*p = &options[opt_idx];
+    long		val;
+
+    // the cast to long is required for Manx C, long_i is needed for MSVC
+    val = (long)(long_i)p->def_val[((p->flags & P_VI_DEF) || cp_val)
+							? VI_DEFAULT : VIM_DEFAULT];
+    if (p->indir == PV_SCROLL)
+    {
+	val = (long)((unsigned)curwin->w_height >> 1);
+	if (val == 0)
+	    val = 1;
+    }
+#ifdef UNIX
+    // 'modeline' defaults to off for root
+    else if (p->indir == PV_ML && getuid() == ROOT_UID)
+	val = FALSE;
+#endif
+    return val;
+}
+
+/*
  * Set an option to its default value.
  * This does not take care of side effects!
  */
@@ -854,7 +880,7 @@ set_option_default(
 		win_comp_scroll(curwin);
 	    else
 	    {
-		long def_val = (long)(long_i)options[opt_idx].def_val[dvi];
+		long def_val = numopt_get_default_val(opt_idx, compatible);
 
 		if ((long *)varp == &curwin->w_p_so
 			|| (long *)varp == &curwin->w_p_siso
@@ -872,14 +898,7 @@ set_option_default(
 	}
 	else	// P_BOOL
 	{
-	    // the cast to long is required for Manx C, long_i is needed for
-	    // MSVC
-	    *(int *)varp = (int)(long)(long_i)options[opt_idx].def_val[dvi];
-#ifdef UNIX
-	    // 'modeline' defaults to off for root
-	    if (options[opt_idx].indir == PV_ML && getuid() == ROOT_UID)
-		*(int *)varp = FALSE;
-#endif
+	    *(int *)varp = (int)numopt_get_default_val(opt_idx, compatible);
 	    // May also set global value for local option.
 	    if (both)
 		*(int *)get_varp_scope(&(options[opt_idx]), OPT_GLOBAL) =
@@ -1046,6 +1065,7 @@ set_local_options_default(win_T *wp, int do_buffer)
 		&& !optval_default(p, varp, FALSE))
 	    set_option_default(i, OPT_FREE|OPT_LOCAL, FALSE);
     }
+    didset_string_options();
 
     unblock_autocmds();
     curwin = save_curwin;
@@ -1602,6 +1622,7 @@ static char *modeline_whitelist[] =
 {
     "autoindent",
     "cindent",
+    "colorcolumn",
     "commentstring",
     "expandtab",
     "filetype",
@@ -1663,7 +1684,9 @@ validate_opt_idx(
     // Disallow changing some options from modelines.
     if (opt_flags & OPT_MODELINE)
     {
-	if (flags & (P_SECURE | P_NO_ML))
+	// Never allow setting a key code (t_xx or <key>), it changes how typed
+	// characters and responses from the terminal are interpreted.
+	if (opt_idx < 0 || (flags & (P_SECURE | P_NO_ML)))
 	{
 	    *errmsg = e_not_allowed_in_modeline;
 	    return FAIL;
@@ -1681,7 +1704,16 @@ validate_opt_idx(
 	    if (options[opt_idx].indir == PV_ML && prefix == PREFIX_NO)
 		return OK;
 	    else if (!is_modeline_whitelisted(options[opt_idx].fullname))
+	    {
+		if (p_verbose > 0)
+		{
+		    verbose_enter();
+		    smsg(_("'modelinestrict' in effect, ignoring %s"),
+					options[opt_idx].fullname);
+		    verbose_leave();
+		}
 		return FAIL;
+	    }
 	}
 #ifdef FEAT_DIFF
 	// In diff mode some options are overruled.  This avoids that
@@ -1700,7 +1732,7 @@ validate_opt_idx(
 
 #ifdef HAVE_SANDBOX
     // Disallow changing some options in the sandbox
-    if (sandbox != 0 && (flags & P_SECURE))
+    if (sandbox != 0 && (opt_idx < 0 || (flags & P_SECURE)))
     {
 	*errmsg = e_not_allowed_in_sandbox;
 	return FAIL;
@@ -2569,8 +2601,7 @@ do_set_option_bool(
     if (nextchar == '!')
 	value = *(int *)(varp) ^ 1;
     else if (nextchar == '&')
-	value = (int)(long)(long_i)options[opt_idx].def_val[
-	    ((flags & P_VI_DEF) || cp_val) ? VI_DEFAULT : VIM_DEFAULT];
+	value = numopt_get_default_val(opt_idx, cp_val);
     else if (nextchar == '<')
     {
 	// For 'autoread' -1 means to use global value.
@@ -2637,8 +2668,7 @@ do_set_option_numeric(
      */
     ++arg;
     if (nextchar == '&')
-	value = (long)(long_i)options[opt_idx].def_val[
-	    ((flags & P_VI_DEF) || cp_val) ? VI_DEFAULT : VIM_DEFAULT];
+	value = numopt_get_default_val(opt_idx, cp_val);
     else if (nextchar == '<')
     {
 	if ((long *)varp == &curbuf->b_p_ul && opt_flags == OPT_LOCAL)
@@ -4797,19 +4827,19 @@ did_set_termguicolors(optset_T *args UNUSED)
 	p_tgc = 0;
 	return e_24_bit_colors_are_not_supported_on_this_environment;
     }
-    if (is_term_win32())
-	swap_tcap();
+    if (is_term_win32() && !swap_tcap())
+	return NULL;
 # endif
 # ifdef FEAT_GUI
     if (!gui.in_use && !gui.starting)
 # endif
 	highlight_gui_started();
 # ifdef FEAT_VTP
-    // reset t_Co
     if (is_term_win32())
     {
 	control_console_color_rgb();
-	set_termname(T_NAME);
+	// same terminal, don't reset the options
+	set_termname(T_NAME, true);
 	init_highlight(TRUE, FALSE);
     }
 # endif
@@ -5302,7 +5332,10 @@ did_set_xhistory(optset_T *args)
 	err = ll_resize_stack(curwin, *arg);
 
     if (err == FAIL)
+    {
+	*arg = args->os_oldval.number;
 	return e_failed_resizing_quickfix_stack;
+    }
 
     return NULL;
 }
@@ -5456,6 +5489,13 @@ check_num_option_bounds(
 	    p_window = Rows - 1;
     }
 
+#ifdef FEAT_TERMRESPONSE
+    if (p_tbw < 0)
+    {
+	errmsg = e_argument_must_be_positive;
+	p_tbw = old_value;
+    }
+#endif
     if (p_tm < 0)
     {
 	errmsg = e_argument_must_be_positive;
@@ -7470,6 +7510,50 @@ get_option_var(int opt_idx)
 get_option_fullname(int opt_idx)
 {
     return (char_u *)options[opt_idx].fullname;
+}
+
+/*
+ * Add what getinfo() reports for the option "name" to "d".  "available" tells
+ * whether the option is supported in this Vim.
+ * Returns FAIL when there is no such option.
+ */
+    int
+option_info(char_u *name, dict_T *d)
+{
+    int			opt_idx;
+    struct vimoption	*p;
+
+    // The "g:" or "l:" scope does not matter for the definition.
+    if ((name[0] == 'g' || name[0] == 'l') && name[1] == ':')
+	name += 2;
+    opt_idx = findoption(name);
+    if (opt_idx < 0)
+	return FAIL;
+
+    p = &options[opt_idx];
+    dict_add_string(d, "name", (char_u *)p->fullname);
+    dict_add_string(d, "shortname",
+		    (char_u *)(p->shortname == NULL ? "" : p->shortname));
+    dict_add_bool(d, "available", p->var != NULL);
+    dict_add_string(d, "type", (char_u *)((p->flags & P_BOOL) ? "bool"
+				: (p->flags & P_NUM) ? "number" : "string"));
+    dict_add_string(d, "scope", (char_u *)(p->indir == PV_NONE ? "global"
+		: (p->indir & PV_BOTH)
+		    ? ((p->indir & PV_WIN) ? "global-window" : "global-buffer")
+		    : ((p->indir & PV_WIN) ? "window" : "buffer")));
+    if (p->flags & P_BOOL)
+	dict_add_bool(d, "default", (int)numopt_get_default_val(opt_idx, FALSE));
+    else if (p->flags & P_NUM)
+	dict_add_number(d, "default", numopt_get_default_val(opt_idx, FALSE));
+    else
+    {
+	char_u	*val = stropt_get_default_val(opt_idx, p->var, p->flags,
+									FALSE);
+
+	dict_add_string(d, "default", val);
+	free_string_option(val);
+    }
+    return OK;
 }
 #endif
 

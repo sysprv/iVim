@@ -70,6 +70,10 @@ static char *(p_fdo_values[]) = {"all", "block", "hor", "mark", "percent",
 #endif
 // Note: Keep this in sync with match_keyprotocol()
 static char *(p_kpc_protocol_values[]) = {"none", "mok2", "kitty", NULL};
+#ifdef FEAT_IMAGE
+// Note: Keep this in sync with match_imageprotocol()
+static char *(p_ipc_protocol_values[]) = {"none", "kitty", "sixel", NULL};
+#endif
 #ifdef FEAT_PROP_POPUP
 // Note: Keep this in sync with parse_popup_option()
 static char *(p_popup_cpp_option_values[]) = {"align:", "border:",
@@ -143,7 +147,7 @@ static char *(p_fdm_values[]) = {"manual", "expr", "marker", "indent", "syntax",
 static char *(p_fcl_values[]) = {"all", NULL};
 #endif
 static char *(p_cfc_values[]) = {"keyword", "files", "whole_line", NULL};
-static char *(p_cot_values[]) = {"menu", "menuone", "longest", "preview", "popup", "popuphidden", "noinsert", "noselect", "fuzzy", "nosort", "preinsert", "nearest", NULL};
+static char *(p_cot_values[]) = {"menu", "menuone", "longest", "preview", "popup", "popuphidden", "noinsert", "noselect", "fuzzy", "nosort", "preinsert", "nearest", "pathopt", NULL};
 #ifdef BACKSLASH_IN_FILENAME
 static char *(p_csl_values[]) = {"slash", "backslash", NULL};
 #endif
@@ -184,6 +188,15 @@ didset_string_options(void)
     (void)opt_strings_flags(p_jop, p_jop_values, &jop_flags, TRUE);
     (void)opt_strings_flags(p_tc, p_tc_values, &tc_flags, FALSE);
     (void)opt_strings_flags(p_ve, p_ve_values, &ve_flags, TRUE);
+    // Local flags of global-local options, zero when the local value is empty.
+    (void)opt_strings_flags(curbuf->b_p_bkc, p_bkc_values,
+						&curbuf->b_bkc_flags, TRUE);
+    (void)opt_strings_flags(curbuf->b_p_cot, p_cot_values,
+						&curbuf->b_cot_flags, TRUE);
+    (void)opt_strings_flags(curbuf->b_p_tc, p_tc_values,
+						&curbuf->b_tc_flags, FALSE);
+    (void)opt_strings_flags(curwin->w_p_ve, p_ve_values,
+						&curwin->w_ve_flags, TRUE);
 #if defined(UNIX) || defined(VMS)
     (void)opt_strings_flags(p_ttym, p_ttym_values, &ttym_flags, FALSE);
 #endif
@@ -2760,7 +2773,7 @@ did_set_guifont(optset_T *args UNUSED)
  * specific behaviors.
  */
     int
-expand_set_guifont(optexpand_T *args, int *numMatches, char_u ***matches)
+expand_set_guifont(optexpand_T *args UNUSED, int *numMatches UNUSED, char_u ***matches UNUSED)
 {
     if (!gui.in_use)
 	return FAIL;
@@ -3093,6 +3106,41 @@ did_set_imactivatekey(optset_T *args UNUSED)
     if (!im_xim_isvalid_imactivate())
 	return e_invalid_argument;
     return NULL;
+}
+#endif
+
+#ifdef FEAT_IMAGE
+/*
+ * The 'imageprotocol' option is changed.
+ */
+    char *
+did_set_imageprotocol(optset_T *args UNUSED)
+{
+    if (update_image_backend() == FAIL)
+	return e_invalid_argument;
+    return NULL;
+}
+
+    int
+expand_set_imageprotocol(optexpand_T *args, int *numMatches, char_u ***matches)
+{
+    expand_T *xp = args->oe_xp;
+
+    if (xp->xp_pattern > args->oe_set_arg && *(xp->xp_pattern-1) == ':')
+    {
+	// 'imageprotocol' only has well-defined terms for completion for the
+	// protocol part after the colon.
+	return expand_set_opt_string(
+		args,
+		p_ipc_protocol_values,
+		ARRAY_LENGTH(p_ipc_protocol_values) - 1,
+		numMatches,
+		matches);
+    }
+    // Use expand_set_opt_string instead of returning FAIL so that we can
+    // include the original value if args->oe_include_orig_val is set.
+    static char *(empty[]) = {NULL};
+    return expand_set_opt_string(args, empty, 0, numMatches, matches);
 }
 #endif
 
@@ -4739,6 +4787,9 @@ did_set_tagcase(optset_T *args)
     else if (*p == NUL
 	    || opt_strings_flags(p, p_tc_values, flags, FALSE) != OK)
 	return e_invalid_argument;
+    else if (!(args->os_flags & (OPT_LOCAL | OPT_GLOBAL)))
+	// ":set" also makes the local value empty, clear its flags
+	curbuf->b_tc_flags = 0;
 
     return NULL;
 }
@@ -4758,7 +4809,7 @@ expand_set_tagcase(optexpand_T *args, int *numMatches, char_u ***matches)
  * The 'term' option is changed.
  */
     char *
-did_set_term(optset_T *args UNUSED)
+did_set_term(optset_T *args)
 {
     if (T_NAME[0] == NUL)
 	return e_cannot_set_term_to_empty_string;
@@ -4768,7 +4819,11 @@ did_set_term(optset_T *args UNUSED)
     if (term_is_gui(T_NAME))
 	return e_use_gui_to_start_GUI;
 #endif
-    if (set_termname(T_NAME) == FAIL)
+    // Only clear options for different terminals
+    if (set_termname(
+	    T_NAME,
+	    STRCMP(args->os_newval.string, args->os_oldval.string) == 0
+	    ) == FAIL)
 	return e_not_found_in_termcap;
 
     // Screen colors may have changed.
@@ -4807,8 +4862,7 @@ did_set_term_option(optset_T *args)
 #if defined(FEAT_VTP) && defined(FEAT_TERMGUICOLORS)
 	    if (is_term_win32())
 	    {
-		swap_tcap();
-		args->os_did_swaptcap = TRUE;
+		args->os_did_swaptcap = swap_tcap();
 	    }
 #endif
 	    // We now have a different color setup, initialize it again.
@@ -5236,7 +5290,14 @@ did_set_virtualedit(optset_T *args)
     {
 	if (opt_strings_flags(ve, p_ve_values, flags, TRUE) != OK)
 	    return e_invalid_argument;
-	else if (STRCMP(ve, args->os_oldval.string) != 0)
+
+	// ":set" also makes the local value empty, clear its flags
+	int unset_local = !(args->os_flags & (OPT_LOCAL | OPT_GLOBAL))
+						  && curwin->w_ve_flags != 0;
+	if (unset_local)
+	    curwin->w_ve_flags = 0;
+
+	if (unset_local || STRCMP(ve, args->os_oldval.string) != 0)
 	{
 	    // Recompute cursor position in case the new 've' setting
 	    // changes something.
@@ -5673,7 +5734,8 @@ did_set_string_option(
 #if defined(FEAT_VTP) && defined(FEAT_TERMGUICOLORS)
     if (args.os_did_swaptcap)
     {
-	set_termname((char_u *)"win32");
+	// swap_tcap() changed the terminal type.
+	set_termname((char_u *)"win32", false);
 	init_highlight(TRUE, FALSE);
     }
 #endif

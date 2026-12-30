@@ -19,8 +19,8 @@ on the user's iPhone (iOS 27). Since then, also working: `:terminal` with
 ivish and external commands ([ios-system](ios-system.md), [ivish](ivish.md)),
 `:q`, the cursor with `blinkon0`, `guifont` sizes, taps near the bottom
 of the window (build 6). All fixes with root
-causes: [fixes](fixes.md). Vim 9.2.1135 ([vim-upgrade](vim-upgrade.md))
-works on the simulator and on the phone (since TestFlight build 3). Open problems: [known-issues](known-issues.md).
+causes: [fixes](fixes.md). Vim 9.2.1629 ([vim-upgrade](vim-upgrade.md))
+passes the [smoke test](testing.md#smoke-test); the phone still has 9.2.1135. Open problems: [known-issues](known-issues.md).
 
 ## Identity and decisions
 

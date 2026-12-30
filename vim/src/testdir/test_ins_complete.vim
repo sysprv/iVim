@@ -4448,6 +4448,52 @@ func Test_completeopt_preinsert()
   delfunc Omni_test
 endfunc
 
+" Test for issue #22070: multi-line completion item with 'preinsert'
+func Test_completeopt_preinsert_multiline()
+  func OmniMultiLine(findstart, base)
+    if a:findstart
+      return 0
+    endif
+    return ["fooone\nootwo"]
+  endfunc
+  func GetMultiLineState()
+    let g:multi_lines = getline(1, '$')
+    let g:multi_pos = [line('.'), col('.')]
+    let g:multi_preinserted = complete_info(['preinserted_text'])
+        \.preinserted_text
+  endfunc
+
+  set omnifunc=OmniMultiLine
+  set completeopt=preinsert,menuone
+  if exists('&t_kD')
+    let save_t_kD = &t_kD
+    let &t_kD = "\<Esc>[3;*~"
+  endif
+
+  for [keys, expected] in [["\<BS>", ['']], ['a', ['fa']],
+        \ ["\<Esc>", ['f']], ["\<Del>", ['f']]]
+    new
+    inoremap <buffer> <F5> <Cmd>call GetMultiLineState()<CR>
+    call feedkeys("if\<C-X>\<C-O>\<F5>" . keys, 'tx')
+    call assert_equal(['fooone', 'ootwo'], g:multi_lines,
+        \ 'keys: ' . string(keys))
+    call assert_equal([1, 2], g:multi_pos, 'keys: ' . string(keys))
+    call assert_equal("ooone\nootwo", g:multi_preinserted,
+        \ 'keys: ' . string(keys))
+    call assert_equal(expected, getline(1, '$'), 'keys: ' . string(keys))
+    bwipe!
+  endfor
+
+  if exists('&t_kD')
+    let &t_kD = save_t_kD
+  endif
+  set completeopt&
+  set omnifunc&
+  delfunc OmniMultiLine
+  delfunc GetMultiLineState
+  unlet! g:multi_lines g:multi_pos g:multi_preinserted
+endfunc
+
 func Test_autocomplete_completeopt_preinsert()
   func Omni_test(findstart, base)
     if a:findstart
@@ -4586,6 +4632,107 @@ func Test_autocomplete_completeopt_preinsert()
   delfunc GetLine
 endfunc
 
+" Test for issue #22071: dot-repeat preserves multiline completion.
+func Test_complete_multiline_redo()
+  func OmniRedo(findstart, base)
+    return a:findstart ? col('.') - 2 : [b:word]
+  endfunc
+
+  new
+  setlocal omnifunc=OmniRedo completeopt=menuone noautoindent expandtab
+  setlocal formatoptions+=r comments=://
+  let b:word = "fooone\n  ootwo"
+  for [text, expected] in [
+        \ ['    f', ['    fooone', '      ootwo']],
+        \ ['//    f', ['//    fooone', '  ootwo']]]
+    %delete _
+    call setline(1, [text, text])
+    call feedkeys("ggA\<C-X>\<C-O>\<Esc>j.", 'xt')
+    call assert_equal(expected + expected, getline(1, '$'), text)
+  endfor
+
+  %delete _
+  call setline(1, ['fX', 'fY'])
+  call feedkeys("gg0a\<C-X>\<C-O>\<Esc>j0.", 'xt')
+  call assert_equal(['fooone', '  ootwoX', 'fooone', '  ootwoY'],
+        \ getline(1, '$'))
+
+  " Check that :registers and :filter see the text without completion markers.
+  %delete _
+  let tail = repeat('x', &columns)
+  call feedkeys("if\<C-X>\<C-O>\<C-Y>" .. tail .. "\<Esc>", 'xt')
+  let save_a = getreginfo('a')
+  let @a = @.
+  let shown = execute('registers .')
+  call assert_equal(shown, execute('filter /fooone\%x0a  ootwox*$/ registers .'))
+  %delete _
+  call feedkeys("i\<C-A>\<Esc>", 'xt')
+  call assert_equal(['fooone', '  ootwo' .. tail], getline(1, '$'))
+  %delete _
+  call feedkeys("i\<C-R>a\<Esc>", 'xt')
+  call assert_equal(['fooone', '  ootwo' .. tail], getline(1, '$'))
+  call assert_equal(shown, execute('registers .'))
+  call setreg('a', save_a)
+
+  %delete _
+  call setline(1, ['', ''])
+  call test_override('char_avail', 1)
+  setlocal complete=o autocomplete
+  call feedkeys("ggif\<C-N>\<Esc>j.", 'xt')
+  setlocal noautocomplete
+  call test_override('char_avail', 0)
+  call assert_equal(['fooone', '  ootwo', 'fooone', '  ootwo'],
+        \ getline(1, '$'))
+
+  " On redo, use the target line's indent for both newlines in each match.
+  " The second match starts on a more deeply indented line.
+  %delete _
+  let b:word = "x\n  y\n  z"
+  call setline(1, ['  ', '    '])
+  call feedkeys("ggAx\<C-X>\<C-O>\<C-Y>x\<C-X>\<C-O>\<Esc>j.", 'xt')
+  call assert_equal([
+        \ '  x', '    y', '    zx', '      y', '      z',
+        \ '    x', '      y', '      zx', '        y', '        z'],
+        \ getline(1, '$'))
+  call assert_equal(repeat(b:word, 2), @.)
+
+  " Only the last line of the match should wrap at 'textwidth'.
+  %delete _
+  setlocal textwidth=8 formatoptions=t
+  let b:word = "foo one \<C-A>\nbar one 100"
+  call setline(1, ['f', 'f', 'f'])
+  call feedkeys("ggA\<C-X>\<C-O>\<Esc>j.j.", 'xt')
+  call assert_equal(repeat(["foo one \<C-A>", 'bar one', '100'], 3),
+        \ getline(1, '$'))
+  setlocal textwidth=0
+
+  " After O and completion, typing "{" should not reduce the indent.
+  %delete _
+  setlocal smartindent tabstop=8 shiftwidth=2
+  let b:word = "foo\n  bar"
+  call setline(1, 'next')
+  call feedkeys("ggO\<C-X>\<C-O>\<C-Y>{\<Esc>j.", 'xt')
+  call assert_equal(['foo', '  bar{', 'foo', '  bar{', 'next'], getline(1, '$'))
+
+  " Only a colon typed after completion should reindent the case label.
+  %delete _
+  setlocal nosmartindent cindent shiftwidth=4
+  let b:word = "switch (x) {\ncase 1:"
+  call setline(1, ['s', 's'])
+  call feedkeys("ggA\<C-X>\<C-O>\<C-Y>\<Esc>j.", 'xt')
+  call assert_equal(repeat(['switch (x) {', 'case 1:'], 2), getline(1, '$'))
+
+  %delete _
+  let b:word = "switch (x) {\ncase 1"
+  call setline(1, ['s', 's'])
+  call feedkeys("ggA\<C-X>\<C-O>\<C-Y>:\<Esc>j.", 'xt')
+  call assert_equal(repeat(['switch (x) {', '    case 1:'], 2),
+        \ getline(1, '$'))
+
+  bw!
+  delfunc OmniRedo
+endfunc
+
 " Check that mark positions are correct after triggering multiline completion.
 func Test_complete_multiline_marks()
   func Omni_test(findstart, base)
@@ -4625,8 +4772,16 @@ func Test_complete_multiline_marks()
   call assert_equal(['0 func ()', "\t", 'end'] + lines[1:], getline(1, '$'))
   call assert_equal([0, 5, 1, 0], getpos("'a"))
 
+  call feedkeys("4GA \<C-X>\<C-O>\<BS>", 'tx')
+  call assert_equal(['0 func ()', "\t", 'end', '1 func ()', "\t", 'en'],
+        \ getline(1, 6))
+
+  set completeopt=menuone,preinsert
+  call feedkeys("7GA \<C-X>\<C-O>x", 'tx')
+  call assert_equal(['2 x', '3', '4'], getline(7, 9))
+
   bw!
-  set omnifunc&
+  set omnifunc& completeopt&
   delfunc Omni_test
 endfunc
 
@@ -6956,6 +7111,172 @@ func Test_complete_cpt_func_changes_complete()
   set complete&
   delfunc CptChange
   bwipe!
+endfunc
+
+func Test_complete_fuzzy_keep_order_as_leader_changes()
+  new
+  set completeopt=menu,menuone,noselect,fuzzy
+  call setline(1, 'xbc xba')
+
+  let g:words = []
+  func! CollectWords()
+    call add(g:words, map(copy(complete_info(['items']).items), 'v:val.word'))
+    return ''
+  endfunc
+
+  call feedkeys("o\<C-N>b\<C-R>\<C-R>=CollectWords()\<CR>a\<BS>\<C-R>\<C-R>=CollectWords()\<CR>\<Esc>", 'tx')
+  call assert_equal(['xbc', 'xba'], g:words[0])
+  call assert_equal(['xbc', 'xba'], g:words[1])
+
+  delfunc CollectWords
+  unlet g:words
+  set completeopt&
+  bwipe!
+endfunc
+
+" Test that CTRL-X CTRL-F searches the directories in 'path'
+func Test_ins_complete_files_in_path()
+  call mkdir('Xfilecptdir/sub1', 'p')
+  call mkdir('Xfilecptdir/sub2', 'p')
+  call writefile(['one'], 'Xfilecptdir/one.txt')
+  call writefile(['sub1'], 'Xfilecptdir/sub1/two.txt')
+  call writefile(['sub2'], 'Xfilecptdir/sub2/two.txt')
+  call writefile(['cwd'], 'Xcwdfile.txt')
+
+  new
+  " complete a file name found in a directory in 'path'
+  set path=Xfilecptdir
+  call setline(1, 'on')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('on', getline(1))
+
+  " consulting 'path' for file completion requires pathopt in 'completeopt'
+  set completeopt+=pathopt
+
+  " complete a file name found in a directory in 'path'
+  call setline(1, 'on')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('one.txt', getline(1))
+
+  " complete a directory name found in a directory in 'path' followed by a file
+  call setline(1, 'su')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('sub1/', substitute(getline(1), '\\', '/', 'g'))
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('sub1/two.txt', substitute(getline(1), '\\', '/', 'g'))
+
+  " when a file name is found in several directories in 'path', the
+  " directory is prepended to make the match unambiguous
+  set path=Xfilecptdir/sub1,Xfilecptdir/sub2
+  call setline(1, 'tw')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('./Xfilecptdir/sub1/two.txt',
+        \ substitute(getline(1), '\\', '/', 'g'))
+  call setline(1, 'tw')
+  call feedkeys("A\<C-X>\<C-f>\<C-N>\<Esc>", 'tx')
+  call assert_equal('./Xfilecptdir/sub2/two.txt',
+        \ substitute(getline(1), '\\', '/', 'g'))
+
+  " a match starting with "./" is completed in the current directory only,
+  " 'path' is not used
+  set path=
+  call setline(1, './Xfilecptdir/on')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('./Xfilecptdir/one.txt',
+        \ substitute(getline(1), '\\', '/', 'g'))
+
+  " a match starting with "../" is completed in the current directory only,
+  " 'path' is not used
+  cd Xfilecptdir/sub1
+  call setline(1, '../sub2/tw')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('../sub2/two.txt',
+        \ substitute(getline(1), '\\', '/', 'g'))
+  cd ../..
+
+  " the current directory is not searched when it is not in 'path'
+  call setline(1, 'Xcwdfi')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('Xcwdfi', getline(1))
+
+  " check the counter argument of above test
+  set path=,,
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('Xcwdfile.txt', getline(1))
+
+  " the completed file name can be opened with "gf" using 'path'
+  set path=Xfilecptdir
+  call setline(1, 'on')
+  call feedkeys("A\<C-X>\<C-f>\<Esc>", 'tx')
+  call assert_equal('one.txt', getline(1))
+  set nomodified
+  normal! gf
+  call assert_equal('one', getline(1))
+  call assert_equal('one.txt', fnamemodify(bufname(), ':t'))
+
+  %bwipe!
+  set path&
+  set completeopt&
+  call delete('Xcwdfile.txt')
+  call delete('Xfilecptdir', 'rf')
+endfunc
+
+func Test_complete_func_startcol_redo()
+  func! CptFunc(findstart, base)
+    return a:findstart ? 0 : ['foo.bar']
+  endfunc
+  new
+  set complete=FCptFunc
+  call setline(1, ['foo.ba', 'foo.ba'])
+  call feedkeys("A\<C-N>\<Esc>j$.", 'tx')
+  call assert_equal(['foo.bar', 'foo.bar'], getline(1, '$'))
+  bw!
+  set complete&
+  delfunc CptFunc
+endfunc
+
+func Test_autocomplete_longest_func_startcol()
+  func! CptFunc(findstart, base)
+    return a:findstart ? g:start : g:matches
+  endfunc
+  func! GetLine()
+    let g:lines = getline(1, '$')
+    return ''
+  endfunc
+
+  call test_override("char_avail", 1)
+  new
+  inoremap <buffer><F5> <C-R>=GetLine()<CR>
+  set complete=FCptFunc autocomplete completeopt=menu,menuone,longest
+  let [g:start, g:matches] = [3, ['.nx', '.ny']]
+  call feedkeys("So.m.\<F5>\<Esc>", 'tx')
+  call assert_equal(['o.m.n'], g:lines)
+
+  let [g:start, g:matches] = [0, ["fooone\nootwo", "fooone\nooX"]]
+  call feedkeys("Sf\<F5>\<Esc>", 'tx')
+  call assert_equal(['fooone'], g:lines)
+
+  set noautocomplete omnifunc=CptFunc
+  call feedkeys("Sf\<C-X>\<C-O>\<Esc>", 'tx')
+  call assert_equal(['fooone'], getline(1, '$'))
+
+  let [g:start, g:matches] = [3, ['.nx', '.ny']]
+  call feedkeys("So.m.\<C-N>\<Esc>", 'tx')
+  call assert_equal('o.m.n', getline('.'))
+
+  call setline(1, ['nfoo', ''])
+  call cursor(2, 1)
+  set complete=.,FCptFunc
+  let [g:start, g:matches] = [3, ['.nbar']]
+  call feedkeys("So.m.\<C-N>\<Esc>", 'tx')
+  call assert_equal('o.m.n', getline(2))
+
+  bw!
+  set complete& autocomplete& completeopt& omnifunc&
+  call test_override("char_avail", 0)
+  delfunc CptFunc
+  delfunc GetLine
+  unlet g:lines g:start g:matches
 endfunc
 
 " vim: shiftwidth=2 sts=2 expandtab nofoldenable

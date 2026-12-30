@@ -137,9 +137,13 @@ one_function_arg(
 	*p = c;
     }
 
+    // The argument types must match the arguments, fail when out of memory.
+    if (!skip && argtypes != NULL && arg_objm != NULL
+	    && (ga_grow(argtypes, 1) == FAIL || ga_grow(arg_objm, 1) == FAIL))
+	return arg;
+
     // get any type from "arg: type"
-    if (argtypes != NULL && (skip || ga_grow(argtypes, 1) == OK)
-		&& arg_objm != NULL && (skip || ga_grow(arg_objm, 1) == OK))
+    if (argtypes != NULL && arg_objm != NULL)
     {
 	char_u *type = NULL;
 
@@ -160,7 +164,11 @@ one_function_arg(
 	    type = skipwhite(p);
 	    p = skip_type(type, TRUE);
 	    if (!skip)
+	    {
 		type = vim_strnsave(type, p - type);
+		if (type == NULL)
+		    return arg;
+	    }
 	}
 	else if (*skipwhite(p) != '=' && !types_optional && !is_underscore)
 	{
@@ -177,6 +185,8 @@ one_function_arg(
 		    type = vim_strnsave((char_u *)"list<any>", 9);
 		else
 		    type = vim_strnsave((char_u *)"any", 3);
+		if (type == NULL)
+		    return arg;
 	    }
 	    ((char_u **)argtypes->ga_data)[argtypes->ga_len++] = type;
 	    ((int8_T *)arg_objm->ga_data)[arg_objm->ga_len++] = FALSE;
@@ -206,12 +216,16 @@ get_function_line(
 	theline = eap->ea_getline(':', eap->cookie, indent, getline_options);
     if (theline != NULL)
     {
-	if (lines_to_free->ga_len > 0
+	if (ga_add_string(lines_to_free, theline) == FAIL)
+	{
+	    vim_free(theline);
+	    return NULL;
+	}
+	if (lines_to_free->ga_len > 1
 		&& eap->cmdlinep != NULL
 		&& *eap->cmdlinep == ((char_u **)lines_to_free->ga_data)
-						   [lines_to_free->ga_len - 1])
+						   [lines_to_free->ga_len - 2])
 	    *eap->cmdlinep = theline;
-	(void)ga_add_string(lines_to_free, theline);
     }
 
     return theline;
@@ -365,45 +379,52 @@ get_function_args(
 
 	    // TODO: check the argument is indeed a member
 	    if (newargs != NULL && ga_grow(newargs, 1) == FAIL)
-		return FAIL;
+		goto err_ret;
 	    if (newargs != NULL)
 	    {
-		((char_u **)(newargs->ga_data))[newargs->ga_len] =
-					       vim_strnsave(arg, argend - arg);
+		char_u *name = vim_strnsave(arg, argend - arg);
+
+		if (name == NULL)
+		    goto err_ret;
+		((char_u **)(newargs->ga_data))[newargs->ga_len] = name;
 		newargs->ga_len++;
 
-		if (argtypes != NULL && ga_grow(argtypes, 1) == OK
-			    && arg_objm != NULL && ga_grow(arg_objm, 1) == OK)
+		if (argtypes != NULL && arg_objm != NULL)
 		{
+		    // The argument types and the function lines must match
+		    // the arguments, fail when out of memory.
+		    if (ga_grow(argtypes, 1) == FAIL
+			    || ga_grow(arg_objm, 1) == FAIL
+			    || ga_grow(newlines, 1) == FAIL)
+			goto err_ret;
+
 		    // TODO: use the actual type
-		    ((char_u **)argtypes->ga_data)[argtypes->ga_len++] =
-						  vim_strnsave((char_u *)"any", 3);
+		    char_u *type = vim_strnsave((char_u *)"any", 3);
+		    if (type == NULL)
+			goto err_ret;
+		    ((char_u **)argtypes->ga_data)[argtypes->ga_len++] = type;
 		    ((int8_T *)arg_objm->ga_data)[arg_objm->ga_len++] = TRUE;
 
-		    // Add a line to the function body for the assignment.
-		    if (ga_grow(newlines, 1) == OK)
-		    {
-			// "this.name = name"
-			int len = 5 + (argend - arg) + 3 + (argend - arg) + 1;
-			if (any_default)
-			    len += 14 + 10;
-			char_u *assignment = alloc(len);
-			if (assignment != NULL)
-			{
-			    c = *argend;
-			    *argend = NUL;
-			    if (any_default)
-				vim_snprintf((char *)assignment, len,
-						"ifargisset %d this.%s = %s",
-					   default_args->ga_len - 1, arg, arg);
-			    else
-				vim_snprintf((char *)assignment, len,
-						     "this.%s = %s", arg, arg);
-			    *argend = c;
-			    ((char_u **)(newlines->ga_data))[
-					      newlines->ga_len++] = assignment;
-			}
-		    }
+		    // Add a line to the function body for the assignment:
+		    // "this.name = name"
+		    int len = 5 + (argend - arg) + 3 + (argend - arg) + 1;
+		    if (any_default)
+			len += 14 + 10;
+		    char_u *assignment = alloc(len);
+		    if (assignment == NULL)
+			goto err_ret;
+		    c = *argend;
+		    *argend = NUL;
+		    if (any_default)
+			vim_snprintf((char *)assignment, len,
+					"ifargisset %d this.%s = %s",
+					default_args->ga_len - 1, arg, arg);
+		    else
+			vim_snprintf((char *)assignment, len,
+					"this.%s = %s", arg, arg);
+		    *argend = c;
+		    ((char_u **)(newlines->ga_data))[newlines->ga_len++] =
+								    assignment;
 		}
 	    }
 	    if (*p == ',')
@@ -1117,10 +1138,14 @@ get_function_body(
 	    int	    c;
 	    char_u  *end;
 	    char_u  *cmd;
+	    bool    colon = false;
 
 	    // skip ':' and blanks
 	    for (p = theline; VIM_ISWHITE(*p) || *p == ':'; ++p)
-		;
+	    {
+		if (*p == ':')
+		    colon = true;
+	    }
 
 	    // Check for "endfunction", "enddef" or "}".
 	    // When a ":" follows it must be a dict key; "enddef: value,"
@@ -1275,16 +1300,18 @@ get_function_body(
 		}
 	    }
 
+	    // In Vim9 script a range comes after a colon; without one a
+	    // leading "'" starts a string, not a mark.
+	    if (!vim9_function || colon)
+		p = skip_range(p, FALSE, NULL);
+
 	    // Check for ":append", ":change", ":insert".  Not for :def.
-	    char_u *tp = p = skip_range(p, FALSE, NULL);
+	    arg = p;
 	    if (!vim9_function
-		&& (checkforcmd(&p, "append", 1)
-		    || checkforcmd(&p, "change", 1)
-		    || checkforcmd(&p, "insert", 1))
-		    && (*p == '!' || *p == '|' || IS_WHITE_NL_OR_NUL(*p)))
+		&& (checkforcmd(&arg, "append", 1)
+		    || checkforcmd(&arg, "change", 1)
+		    || checkforcmd(&arg, "insert", 1)))
 		skip_until = vim_strnsave((char_u *)".", 1);
-	    else
-		p = tp;
 
 	    // Check for ":python <<EOF", ":tcl <<EOF", etc.
 	    arg = skipwhite(skiptowhite(p));
@@ -1532,8 +1559,9 @@ lambda_function_body(
 	    else
 		plen = STRLEN(p);
 	    pnl = vim_strnsave((char_u *)"\n", plen + 1);
-	    if (pnl != NULL)
-		mch_memmove(pnl + 1, p, plen + 1);
+	    if (pnl == NULL)
+		goto erret;
+	    mch_memmove(pnl + 1, p, plen + 1);
 	    ((char_u **)gap->ga_data)[gap->ga_len++] = pnl;
 	    ((char_u **)freegap->ga_data)[freegap->ga_len++] = pnl;
 	}
@@ -1552,8 +1580,9 @@ lambda_function_body(
 	    plen = 1;
 	}
 	pnl = vim_strnsave((char_u *)"\n", plen + 1);
-	if (pnl != NULL)
-	    mch_memmove(pnl + 1, last, plen + 1);
+	if (pnl == NULL)
+	    goto erret;
+	mch_memmove(pnl + 1, last, plen + 1);
 	((char_u **)gap->ga_data)[gap->ga_len++] = pnl;
 	((char_u **)freegap->ga_data)[freegap->ga_len++] = pnl;
     }
@@ -1563,14 +1592,16 @@ lambda_function_body(
 	garray_T *tfgap = &evalarg->eval_tofree_ga;
 
 	// Something comes after the "}".
-	*arg = eap.nextcmd;
-
 	// "arg" points into cmdline, need to keep the line and free it later.
-	if (ga_grow(tfgap, 1) == OK)
+	if (ga_grow(tfgap, 1) == FAIL)
 	{
-	    ((char_u **)(tfgap->ga_data))[tfgap->ga_len++] = cmdline;
-	    evalarg->eval_using_cmdline = TRUE;
+	    vim_free(cmdline);
+	    *arg = (char_u *)"";
+	    goto erret;
 	}
+	*arg = eap.nextcmd;
+	((char_u **)(tfgap->ga_data))[tfgap->ga_len++] = cmdline;
+	evalarg->eval_using_cmdline = TRUE;
     }
     else
 	*arg = (char_u *)"";
@@ -1599,16 +1630,17 @@ lambda_function_body(
     lnum_save = SOURCING_LNUM;
     SOURCING_LNUM = sourcing_lnum_top;
 
-    // parse argument types
+    // parse argument types, the type variables of the function being
+    // compiled may be used
     if (parse_argument_types(ufunc, argtypes, varargs, NULL, NULL, 0,
-		NULL) == FAIL)
+					    evalarg->eval_cctx) == FAIL)
     {
 	SOURCING_LNUM = lnum_save;
 	goto erret;
     }
 
     // parse the return type, if any
-    if (parse_return_type(ufunc, ret_type, NULL) == FAIL)
+    if (parse_return_type(ufunc, ret_type, evalarg->eval_cctx) == FAIL)
 	goto erret;
 
     pt = ALLOC_CLEAR_ONE(partial_T);
@@ -1732,6 +1764,7 @@ get_lambda_tv(
 	    ga_clear(&arg_objm);
 	}
 	ga_clear_strings(&newargs);
+	ga_clear_strings(&default_args);
 	return white_error ? FAIL : NOTDONE;
     }
     *arg = s;
@@ -1823,13 +1856,13 @@ get_lambda_tv(
 	{
 	    // Add more lines, split by line breaks.  Thus is used when a
 	    // lambda with { cmds } is encountered.
-	    while (*line_end == '\n')
+	    while (line_end < end && *line_end == '\n')
 	    {
 		if (ga_grow(&newlines, 1) == FAIL)
 		    goto errret;
 		start = line_end + 1;
 		line_end = vim_strchr(start, '\n');
-		if (line_end == NULL)
+		if (line_end == NULL || line_end > end)
 		    line_end = end;
 		((char_u **)(newlines.ga_data))[newlines.ga_len++] =
 					 vim_strnsave(start, line_end - start);
@@ -1917,6 +1950,8 @@ errret:
     {
 	vim_free(fp->uf_arg_types);
 	vim_free(fp->uf_name_exp);
+	vim_free(fp->uf_va_name);
+	clear_type_list(&fp->uf_type_list);
 	vim_free(fp);
     }
     vim_free(pt);
@@ -2692,7 +2727,9 @@ func_remove(ufunc_T *fp)
 	return FALSE;
 
     hi = hash_find(&func_hashtab, UF2HIKEY(fp));
-    if (HASHITEM_EMPTY(hi))
+    // Another function with the same name may be in the table, e.g. a global
+    // function with the name of a class method, do not remove it.
+    if (HASHITEM_EMPTY(hi) || HI2UF(hi) != fp)
 	return FALSE;
 
     // When there is a def-function index do not actually remove the
@@ -2861,6 +2898,22 @@ copy_lambda_to_global_func(
 	    goto failed;
     }
     fp->uf_ret_type = ufunc->uf_ret_type;
+
+    if (IS_GENERIC_FUNC(ufunc))
+    {
+	// The types use the type variables of "ufunc", which is freed with the
+	// function it is defined in.  Use a copy of the type variables.
+	ga_init2(&fp->uf_type_list, sizeof(type_T *), 10);
+	fp->uf_generic_argcount = ufunc->uf_generic_argcount;
+	copy_generic_function(ufunc, fp);
+	if (fp->uf_generic_args == NULL)
+	{
+	    fp->uf_flags &= ~FC_GENERIC;
+	    goto failed;
+	}
+	if (generic_func_copy_types(ufunc, fp) == FAIL)
+	    goto failed;
+    }
 
     fp->uf_refcount = 1;
 
@@ -3797,6 +3850,10 @@ call_callback(
 {
     funcexe_T	funcexe;
     int		ret;
+
+    // Initialize rettv so that it is safe for caller to invoke clear_tv(rettv)
+    // even when call_callback() returns FAIL.
+    rettv->v_type = VAR_UNKNOWN;
 
     if (callback->cb_name == NULL || *callback->cb_name == NUL)
 	return FAIL;
@@ -5514,11 +5571,10 @@ define_function(
 	    int dead = fp != NULL && (fp->uf_flags & FC_DEAD);
 
 	    // Function can be replaced with "function!" and when sourcing the
-	    // same script again, but only once.  With ":source ++dryrun" both
-	    // branches of an ":if" define their function.
+	    // same script again, but only once.
 	    // A name that is used by an import can not be overruled.
 	    if (import != NULL
-		    || (!dead && !eap->forceit && !source_dryrun
+		    || (!dead && !eap->forceit
 			&& (fp->uf_script_ctx.sc_sid != current_sctx.sc_sid
 			  || fp->uf_script_ctx.sc_seq == current_sctx.sc_seq)))
 	    {
@@ -5668,19 +5724,11 @@ define_function(
 	// The function may use script variables from the context.
 	function_using_block_scopes(fp, cstack);
 
-	// The argument types and the return type may use an imported type.
-	// In that case, the imported file will be sourced.  To avoid treating
-	// everything in the imported file as exported, temporarily reset
-	// is_export.
-	int save_is_export = is_export;
-	is_export = FALSE;
-
 	if (parse_argument_types(fp, &argtypes, varargs, &arg_objm,
 				obj_members, obj_member_count, cctx) == FAIL)
 	{
 	    SOURCING_LNUM = lnum_save;
 	    free_fp = fp_allocated;
-	    is_export = save_is_export;
 	    goto erret;
 	}
 	varargs = FALSE;
@@ -5690,10 +5738,8 @@ define_function(
 	{
 	    SOURCING_LNUM = lnum_save;
 	    free_fp = fp_allocated;
-	    is_export = save_is_export;
 	    goto erret;
 	}
-	is_export = save_is_export;
 	SOURCING_LNUM = lnum_save;
     }
     else
@@ -5775,6 +5821,9 @@ errret_2:
 	VIM_CLEAR(fp->uf_va_name);
 	VIM_CLEAR(fp->uf_name_exp);
 	clear_func_type_list(&fp->uf_type_list, &fp->uf_func_type);
+	// the generic types were moved from "gfatab" to "fp"
+	if (IS_GENERIC_FUNC(fp))
+	    generic_func_clear_items(fp);
     }
     if (free_fp)
 	VIM_CLEAR(fp);
@@ -6115,6 +6164,100 @@ function_exists(char_u *name, int no_deref)
     return n;
 }
 
+/*
+ * Add what getinfo() reports for the user defined function "name" to "d".
+ * Returns FAIL when there is no such function.
+ */
+    int
+user_func_info(char_u *name, dict_T *d)
+{
+    char_u	*nm = name;
+    char_u	*p;
+    int		is_global = FALSE;
+    ufunc_T	*fp = NULL;
+    list_T	*args;
+    int		is_def;
+    char	*tofree;
+
+    if (*name == NUL)
+	return FAIL;
+    p = trans_function_name(&nm, &is_global, FALSE,
+			 TFN_INT | TFN_QUIET | TFN_NO_AUTOLOAD | TFN_NO_DEREF);
+    if (p != NULL && *skipwhite(nm) == NUL)
+	fp = find_func(p, is_global);
+    vim_free(p);
+    if (fp == NULL)
+	return FAIL;
+
+    is_def = fp->uf_def_status != UF_NOT_COMPILED;
+    dict_add_string(d, "name", printable_func_name(fp));
+    dict_add_string(d, "kind", (char_u *)(is_def ? "def" : "function"));
+    dict_add_bool(d, "available", TRUE);
+    args = list_alloc();
+    if (args == NULL || dict_add_list(d, "args", args) == FAIL)
+    {
+	list_unref(args);
+	return FAIL;
+    }
+    for (int j = 0; j < fp->uf_args.ga_len; ++j)
+    {
+	dict_T	*arg = dict_alloc();
+
+	if (arg == NULL || list_append_dict(args, arg) == FAIL)
+	{
+	    dict_unref(arg);
+	    return FAIL;
+	}
+	dict_add_string(arg, "name", FUNCARG(fp, j));
+	if (fp->uf_arg_types == NULL)
+	    dict_add_string(arg, "type", (char_u *)"any");
+	else
+	{
+	    dict_add_string(arg, "type",
+			     (char_u *)type_name(fp->uf_arg_types[j], &tofree));
+	    vim_free(tofree);
+	}
+	if (j >= fp->uf_args.ga_len - fp->uf_def_args.ga_len)
+	    dict_add_string(arg, "default", ((char_u **)fp->uf_def_args.ga_data)
+			     [j - fp->uf_args.ga_len + fp->uf_def_args.ga_len]);
+    }
+    if (has_varargs(fp))
+    {
+	dict_T	*va = dict_alloc();
+
+	if (va == NULL || dict_add_dict(d, "varargs", va) == FAIL)
+	{
+	    dict_unref(va);
+	    return FAIL;
+	}
+	dict_add_string(va, "name",
+			 fp->uf_va_name == NULL ? (char_u *)"" : fp->uf_va_name);
+	if (fp->uf_va_type == NULL)
+	    dict_add_string(va, "type", (char_u *)"list<any>");
+	else
+	{
+	    dict_add_string(va, "type",
+				 (char_u *)type_name(fp->uf_va_type, &tofree));
+	    vim_free(tofree);
+	}
+    }
+    if (is_def)
+    {
+	dict_add_string(d, "returns",
+				 (char_u *)type_name(fp->uf_ret_type, &tofree));
+	vim_free(tofree);
+    }
+    else
+	dict_add_string(d, "returns", (char_u *)"any");
+    dict_add_bool(d, "abort", (fp->uf_flags & FC_ABORT) != 0);
+    dict_add_bool(d, "range", (fp->uf_flags & FC_RANGE) != 0);
+    dict_add_bool(d, "dict", (fp->uf_flags & FC_DICT) != 0);
+    dict_add_bool(d, "closure", (fp->uf_flags & FC_CLOSURE) != 0);
+    dict_add_number(d, "sid", fp->uf_script_ctx.sc_sid);
+    dict_add_number(d, "lnum", fp->uf_script_ctx.sc_lnum);
+    return OK;
+}
+
 #if defined(FEAT_PYTHON) || defined(FEAT_PYTHON3)
     char_u *
 get_expanded_name(char_u *name, int check)
@@ -6210,20 +6353,41 @@ copy_function(ufunc_T *fp, int extra_namelen)
     ufunc->uf_def_status = UF_TO_BE_COMPILED;
     ufunc->uf_dfunc_idx = 0;
     ufunc->uf_class = NULL;
+#ifdef FEAT_PROFILE
+    // The copy gets its own profiling data, see below.
+    ufunc->uf_profiling = FALSE;
+    ufunc->uf_prof_initialized = FALSE;
+    ufunc->uf_tml_count = NULL;
+    ufunc->uf_tml_total = NULL;
+    ufunc->uf_tml_self = NULL;
+#endif
 
-    ga_copy_strings(&fp->uf_args, &ufunc->uf_args);
-    ga_copy_strings(&fp->uf_def_args, &ufunc->uf_def_args);
+    // Clear the allocated items of "fp", so that the copy can be freed when
+    // copying fails.
+    ga_init(&ufunc->uf_args);
+    ga_init(&ufunc->uf_def_args);
+    ga_init(&ufunc->uf_lines);
+    ufunc->uf_arg_types = NULL;
+    ufunc->uf_va_name = NULL;
+    ga_init(&ufunc->uf_type_list);
+    ufunc->uf_block_depth = 0;
+    ufunc->uf_block_ids = NULL;
+    ufunc->uf_flags &= ~FC_GENERIC;
+    // The copy is not in the function table.
+    ufunc->uf_flags |= FC_REMOVED;
 
-    if (ufunc->uf_arg_types != NULL)
+    if (ga_copy_strings(&fp->uf_args, &ufunc->uf_args) == FAIL
+	    || ga_copy_strings(&fp->uf_def_args, &ufunc->uf_def_args) == FAIL)
+	goto fail;
+
+    if (fp->uf_arg_types != NULL && fp->uf_args.ga_len > 0)
     {
 	// "uf_arg_types" is an allocated array, make a copy.
-	type_T **at = ALLOC_CLEAR_MULT(type_T *, ufunc->uf_args.ga_len);
-	if (at != NULL)
-	{
-	    mch_memmove(at, ufunc->uf_arg_types,
-				     sizeof(type_T *) * ufunc->uf_args.ga_len);
-	    ufunc->uf_arg_types = at;
-	}
+	ufunc->uf_arg_types = ALLOC_MULT(type_T *, fp->uf_args.ga_len);
+	if (ufunc->uf_arg_types == NULL)
+	    goto fail;
+	mch_memmove(ufunc->uf_arg_types, fp->uf_arg_types,
+					sizeof(type_T *) * fp->uf_args.ga_len);
     }
 
     // TODO: how about the types themselves? they can be freed when the
@@ -6231,29 +6395,41 @@ copy_function(ufunc_T *fp, int extra_namelen)
     //    type_T	**uf_arg_types;
     //    type_T	*uf_ret_type;
 
-    // make uf_type_list empty
-    ga_init(&ufunc->uf_type_list);
-
     // TODO:   partial_T	*uf_partial;
 
     // copy generic function related state
-    copy_generic_function(fp, ufunc);
+    if (copy_generic_function(fp, ufunc) == FAIL)
+	goto fail;
 
-    if (ufunc->uf_va_name != NULL)
-	ufunc->uf_va_name = vim_strsave(ufunc->uf_va_name);
+    if (fp->uf_va_name != NULL)
+    {
+	ufunc->uf_va_name = vim_strsave(fp->uf_va_name);
+	if (ufunc->uf_va_name == NULL)
+	    goto fail;
+    }
 
     // TODO:
     //    type_T	*uf_va_type;
     //    type_T	*uf_func_type;
 
-    ufunc->uf_block_depth = 0;
-    ufunc->uf_block_ids = NULL;
+    if (ga_copy_strings(&fp->uf_lines, &ufunc->uf_lines) == FAIL)
+	goto fail;
 
-    ga_copy_strings(&fp->uf_lines, &ufunc->uf_lines);
+#ifdef FEAT_PROFILE
+    // Profile the copy when the function is profiled, e.g. after
+    // ":profile! file", which only applies when a function is defined.
+    if (fp->uf_profiling)
+	func_do_profile(ufunc);
+#endif
 
     ufunc->uf_refcount = 1;
 
     return ufunc;
+
+fail:
+    ufunc->uf_refcount = 1;
+    func_ptr_unref(ufunc);
+    return NULL;
 }
 
 /*
@@ -6596,8 +6772,10 @@ ex_defer_inner(
 	}
     }
     int is_builtin = builtin_function(name, -1);
-    r = get_func_arguments(arg, evalarg, FALSE,
+    r = get_func_arguments(arg, evalarg, partial_argc,
 				argvars + partial_argc, &argcount, is_builtin);
+    if (r == FAIL && argcount == MAX_FUNC_ARGS - partial_argc && !aborting())
+	emsg_funcname(e_too_many_arguments_for_function_str_2, name);
     argcount += partial_argc;
 
     if (r == OK)
@@ -7205,28 +7383,29 @@ make_partial(dict_T *selfdict_in, typval_T *rettv)
 		// args.  Can't take over name or args, the partial might
 		// be referenced elsewhere.
 		if (ret_pt->pt_name != NULL)
-		{
 		    pt->pt_name = vim_strsave(ret_pt->pt_name);
-		    func_ref(pt->pt_name);
+		if (ret_pt->pt_argc > 0)
+		    pt->pt_argv = ALLOC_MULT(typval_T, ret_pt->pt_argc);
+		if ((ret_pt->pt_name != NULL && pt->pt_name == NULL)
+			|| (ret_pt->pt_argc > 0 && pt->pt_argv == NULL))
+		{
+		    // out of memory: leave "rettv" unchanged
+		    selfdict = pt->pt_dict;
+		    vim_free(pt->pt_name);
+		    vim_free(pt->pt_argv);
+		    vim_free(pt);
+		    return selfdict;
 		}
+		if (pt->pt_name != NULL)
+		    func_ref(pt->pt_name);
 		else
 		{
 		    pt->pt_func = ret_pt->pt_func;
 		    func_ptr_ref(pt->pt_func);
 		}
-		if (ret_pt->pt_argc > 0)
-		{
-		    pt->pt_argv = ALLOC_MULT(typval_T, ret_pt->pt_argc);
-		    if (pt->pt_argv == NULL)
-			// out of memory: drop the arguments
-			pt->pt_argc = 0;
-		    else
-		    {
-			pt->pt_argc = ret_pt->pt_argc;
-			for (i = 0; i < pt->pt_argc; i++)
-			    copy_tv(&ret_pt->pt_argv[i], &pt->pt_argv[i]);
-		    }
-		}
+		pt->pt_argc = ret_pt->pt_argc;
+		for (i = 0; i < pt->pt_argc; i++)
+		    copy_tv(&ret_pt->pt_argv[i], &pt->pt_argv[i]);
 		partial_unref(ret_pt);
 	    }
 	    rettv->v_type = VAR_PARTIAL;
@@ -7517,6 +7696,24 @@ set_ref_in_previous_funccal(int copyID)
     return FALSE;
 }
 
+/*
+ * Set "copyID" in the arguments of the deferred functions of "fc".
+ * Returns TRUE if setting references failed somehow.
+ */
+    static int
+set_ref_in_defer(funccall_T *fc, int copyID)
+{
+    for (int idx = 0; idx < fc->fc_defer.ga_len; ++idx)
+    {
+	defer_T	*dr = ((defer_T *)fc->fc_defer.ga_data) + idx;
+
+	for (int i = 0; i < dr->dr_argcount; ++i)
+	    if (set_ref_in_item(&dr->dr_argvars[i], copyID, NULL, NULL, NULL))
+		return TRUE;
+    }
+    return FALSE;
+}
+
     static int
 set_ref_in_funccal(funccall_T *fc, int copyID)
 {
@@ -7526,6 +7723,7 @@ set_ref_in_funccal(funccall_T *fc, int copyID)
 	if (set_ref_in_ht(&fc->fc_l_vars.dv_hashtab, copyID, NULL, NULL)
 		|| set_ref_in_ht(&fc->fc_l_avars.dv_hashtab, copyID, NULL, NULL)
 		|| set_ref_in_list_items(&fc->fc_l_varlist, copyID, NULL, NULL)
+		|| set_ref_in_defer(fc, copyID)
 		|| set_ref_in_func(NULL, fc->fc_func, copyID))
 	    return TRUE;
     }

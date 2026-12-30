@@ -327,9 +327,6 @@ EXTERN sctx_T	current_sctx
 // whether inside compile_def_function()
 EXTERN int	estack_compiling INIT(= FALSE);
 
-// whether sourcing with ":source ++dryrun": only definitions are executed
-EXTERN int	source_dryrun INIT(= FALSE);
-
 EXTERN int	ex_nesting_level INIT(= 0);	// nesting level
 EXTERN int	debug_break_level INIT(= -1);	// break below this level
 EXTERN int	debug_did_msg INIT(= FALSE);	// did "debug mode" message
@@ -1507,6 +1504,8 @@ EXTERN int allow_keys INIT(= FALSE);	// allow key codes when no_mapping
 					// is set
 EXTERN int no_reduce_keys INIT(= FALSE);  // do not apply Ctrl, Shift and Alt
 					  // to the key
+EXTERN int no_simplify_keys INIT(= 0);	// do not merge Ctrl and Alt into the
+					// key, but do apply Shift
 EXTERN int no_u_sync INIT(= 0);		// Don't call u_sync()
 #ifdef FEAT_EVAL
 EXTERN int u_sync_once INIT(= 0);	// Call u_sync() once when evaluating
@@ -2188,4 +2187,11 @@ EXTERN int silence_w23_w24_msg INIT( = 0);
 // text to "last_insert_ga".
 EXTERN garray_T last_insert_ga INIT5(0, 0, 1, 64, NULL);
 EXTERN int	add_last_insert INIT(= 0);
+#endif
+
+#if defined(FEAT_IMAGE) || defined(FEAT_EVAL)
+// Cached value, re calculated when window size changes. Defaults to 8x16
+// pixels. Note that these are in logical pixels (when using GUI).
+EXTERN int cell_width INIT(= 8);
+EXTERN int cell_height INIT(= 16);
 #endif

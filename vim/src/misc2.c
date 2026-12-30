@@ -1561,12 +1561,7 @@ may_adjust_key_for_ctrl(int modifiers, int key)
 	return key;
 
     if (ASCII_ISALPHA(key))
-    {
-#ifdef FEAT_TERMINAL
-	check_no_reduce_keys();  // may update the no_reduce_keys flag
-#endif
 	return no_reduce_keys == 0 ? TOUPPER_ASC(key) : key;
-    }
     if (key == '2')
 	return '@';
     if (key == '6')
@@ -3099,6 +3094,8 @@ build_argv_from_list(list_T *l, char ***argv, int *argc)
 {
     listitem_T  *li;
     char_u	*s;
+
+    CHECK_LIST_MATERIALIZE(l);
 
     // Pass argv[] to mch_call_shell().
     *argv = ALLOC_MULT(char *, l->lv_len + 1);

@@ -260,8 +260,9 @@ dictitem_copy(dictitem_T *org)
 /*
  * Remove item "item" from Dictionary "dict" and free it.
  * "command" is used for the error message when the hashtab if frozen.
+ * Returns FAIL when the hashtab is frozen, then the item is not removed.
  */
-    void
+    int
 dictitem_remove(dict_T *dict, dictitem_T *item, char *command)
 {
     hashitem_T	*hi;
@@ -269,9 +270,11 @@ dictitem_remove(dict_T *dict, dictitem_T *item, char *command)
     hi = hash_find(&dict->dv_hashtab, item->di_key);
     if (HASHITEM_EMPTY(hi))
 	internal_error("dictitem_remove()");
-    else
-	hash_remove(&dict->dv_hashtab, hi, command);
+    else if (hash_remove(&dict->dv_hashtab, hi, command) == FAIL)
+	// The item is still in the hashtab, don't free it.
+	return FAIL;
     dictitem_free(item);
+    return OK;
 }
 
 /*
@@ -817,10 +820,12 @@ dict2string(typval_T *tv, int copyID, int restore_copyID)
     ga_append(&ga, '{');
 
     // Lock the dict, the string() method of an object item could remove an
-    // item or make the hashtab resize while we iterate over it.
+    // item or make the hashtab resize while we iterate over it.  Also set
+    // VAR_FIXED, ":unlockvar" only resets VAR_LOCKED.
     prev_lock = d->dv_lock;
     if (d->dv_lock == 0)
 	d->dv_lock = VAR_LOCKED;
+    d->dv_lock |= VAR_FIXED;
     hash_lock(&d->dv_hashtab);
 
     todo = (int)d->dv_hashtab.ht_used;
@@ -959,19 +964,29 @@ eval_dict(char_u **arg, typval_T *rettv, evalarg_T *evalarg, int literal)
     char_u	buf[NUMBUFLEN];
     int		vim9script = in_vim9script();
     int		had_comma;
+    int		curly_result;
+    static int	curly_expr_check_depth = 0;
+    bool	in_curly_expr_check = curly_expr_check_depth > 0;
 
     // First check if it's not a curly-braces expression: {expr}.
     // Must do this without evaluating, otherwise a function may be called
     // twice.  Unfortunately this means we need to call eval1() twice for the
     // first item.
+    // When this is already a recursive check, do not parse a failed check.
+    // The outer check will report the error.
     // "{}" is an empty Dictionary.
     // "#{abc}" is never a curly-braces expression.
-    if (!vim9script
-	    && *curly_expr != '}'
-	    && !literal
-	    && eval1(&curly_expr, &tv, NULL) == OK
-	    && *skipwhite(curly_expr) == '}')
-	return NOTDONE;
+    if (!vim9script && *curly_expr != '}' && !literal)
+    {
+	++curly_expr_check_depth;
+	curly_result = eval1(&curly_expr, &tv, NULL);
+	--curly_expr_check_depth;
+
+	if (curly_result == FAIL && in_curly_expr_check)
+	    return FAIL;
+	if (curly_result == OK && *skipwhite(curly_expr) == '}')
+	    return NOTDONE;
+    }
 
     if (evaluate)
     {
@@ -1076,12 +1091,20 @@ eval_dict(char_u **arg, typval_T *rettv, evalarg_T *evalarg, int literal)
 		goto failret;
 	    }
 	    item = dictitem_alloc(key);
-	    if (item != NULL)
+	    if (item == NULL)
 	    {
-		item->di_tv = tv;
-		item->di_tv.v_lock = 0;
-		if (dict_add(d, item) == FAIL)
-		    dictitem_free(item);
+		clear_tv(&tvkey);
+		clear_tv(&tv);
+		goto failret;
+	    }
+	    item->di_tv = tv;
+	    item->di_tv.v_lock = 0;
+	    if (dict_add(d, item) == FAIL)
+	    {
+		// also frees the value
+		dictitem_free(item);
+		clear_tv(&tvkey);
+		goto failret;
 	    }
 	}
 	clear_tv(&tvkey);
@@ -1450,9 +1473,12 @@ dict_filter_map(
     // Create one funccall_T for all eval_expr_typval() calls.
     fc = eval_expr_get_funccal(expr, &newtv);
 
+    // Lock the dict.  Also set VAR_FIXED, ":unlockvar" in the expression
+    // only resets VAR_LOCKED and must not allow removing items.
     int prev_lock = d->dv_lock;
     if (d->dv_lock == 0)
 	d->dv_lock = VAR_LOCKED;
+    d->dv_lock |= VAR_FIXED;
     ht = &d->dv_hashtab;
     hash_lock(ht);
     todo = (int)ht->ht_used;
@@ -1505,7 +1531,10 @@ dict_filter_map(
 		if (var_check_fixed(di->di_flags, arg_errmsg, TRUE)
 			|| var_check_ro(di->di_flags, arg_errmsg, TRUE))
 		    break;
-		dictitem_remove(d, di, "filter");
+		// Not removed when the hashtab is frozen, then don't free it.
+		if (hash_remove(ht, hi, "filter") == FAIL)
+		    break;
+		dictitem_free(di);
 	    }
 	}
     }
@@ -1548,6 +1577,11 @@ dict_remove(typval_T *argvars, typval_T *rettv, char_u *arg_errmsg)
 
     if (var_check_fixed(di->di_flags, arg_errmsg, TRUE)
 	    || var_check_ro(di->di_flags, arg_errmsg, TRUE))
+	return;
+
+    // Check before moving the value, the item is not removed when the
+    // hashtab is frozen.
+    if (check_hashtab_frozen(&d->dv_hashtab, "remove()"))
 	return;
 
     *rettv = di->di_tv;
@@ -1622,7 +1656,7 @@ dict2list(typval_T *argvars, typval_T *rettv, dict2list_T what)
 	    else
 	    {
 		// items()
-		l2 = list_alloc();
+		l2 = list_alloc_with_items(2);
 		li->li_tv.v_type = VAR_LIST;
 		li->li_tv.v_lock = 0;
 		li->li_tv.vval.v_list = l2;
@@ -1630,9 +1664,11 @@ dict2list(typval_T *argvars, typval_T *rettv, dict2list_T what)
 		    goto alloc_failed;
 		++l2->lv_refcount;
 
-		if (list_append_string(l2, di->di_key, -1) == FAIL
-			|| list_append_tv(l2, &di->di_tv) == FAIL)
+		l2->lv_first->li_tv.v_type = VAR_STRING;
+		l2->lv_first->li_tv.vval.v_string = vim_strsave(di->di_key);
+		if (l2->lv_first->li_tv.vval.v_string == NULL)
 		    goto alloc_failed;
+		copy_tv(&di->di_tv, &l2->lv_u.mat.lv_last->li_tv);
 	    }
 	    li = li->li_next;
 	}

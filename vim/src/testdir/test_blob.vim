@@ -173,6 +173,9 @@ func Test_blob_get()
       call assert_equal(-1, get(b, -8))
       call assert_equal(999, get(b, -8, 999))
       call assert_equal(10, get(test_null_blob(), 2, 10))
+      #" an index above INT_MAX must not wrap around
+      call assert_equal(-1, get(0z001122, 0x100000001))
+      call assert_equal(10, get(0z001122, -0x100000000 + 1, 10))
 
       call assert_equal(0x00, b[0])
       call assert_equal(0x22, b[2])
@@ -317,6 +320,20 @@ func Test_blob_index_assign()
       LET b[3 : 4] = 0z3344
   END
   call v9.CheckLegacyAndVim9Failure(lines, 'E979:')
+
+  " A value that is not a Blob, through "any" in a compiled function, must
+  " not be used as a Blob.  Only detected with ASan for some values.
+  for v in ["'ab'", '7', '1.5', 'true', '(1, 2)', '[1, 2]', '{a: 1}',
+        \ 'null_blob']
+    let lines =<< trim eval END
+      var b: any = 0z00112233
+      var v: any = {v}
+      b[1 : 2] = v
+    END
+    call v9.CheckDefExecFailure(lines, 'E709: [:] requires a List or Blob value', 3)
+  endfor
+  call v9.CheckLegacyAndVim9Failure(['VAR b = 0z0011', 'LET b[0 : 1] = test_null_blob()'],
+        \ 'E709: [:] requires a List or Blob value')
 endfunc
 
 func Test_blob_for_loop()
@@ -433,6 +450,17 @@ func Test_blob_empty()
   call assert_true(empty(test_null_blob()))
 endfunc
 
+" Reading a null Blob argument of a legacy function must not allocate a Blob
+" for it.  The leak is only detected with ASan or valgrind.
+func Test_blob_null_argument()
+  func s:Arg(v)
+    return [a:v, a:v is test_null_blob()]
+  endfunc
+  call assert_equal([0z, 1], s:Arg(test_null_blob()))
+  call assert_equal([0z, 1], call('s:Arg', [test_null_blob()]))
+  delfunc s:Arg
+endfunc
+
 " Test removing items in blob
 func Test_blob_func_remove()
   let lines =<< trim END
@@ -529,6 +557,12 @@ func Test_blob_read_write()
       VAR br6 = readblob('Xblob', -3, 2)
       call assert_equal(b[-3 : -2], br6)
 
+      #" an empty Blob writes an empty file (UBSan reported writing it)
+      call writefile(0z, 'XemptyBlob')
+      call assert_equal(0z, readblob('XemptyBlob'))
+      call assert_equal(0, getfsize('XemptyBlob'))
+      call delete('XemptyBlob')
+
       #" reading past end of file, empty result
       VAR br1e = readblob('Xblob', 10000)
       call assert_equal(0z, br1e)
@@ -571,6 +605,41 @@ func Test_blob_filter()
   END
   call v9.CheckLegacyAndVim9Success(lines)
   call assert_fails('echo filter(0z10, "a10")', 'E121:')
+
+  " A callback that unlocks the Blob and empties it.  Only detected with
+  " ASan.
+  let g:fb = 0z0011223344
+  func s:Shrink(i, v)
+    unlockvar g:fb
+    if len(g:fb) > 0
+      call remove(g:fb, 0, len(g:fb) - 1)
+    endif
+    return 0
+  endfunc
+  call filter(g:fb, function('s:Shrink'))
+  call assert_equal(0z, g:fb)
+  call assert_equal(0, islocked('g:fb'))
+  delfunc s:Shrink
+
+  " A callback that unlocks the Blob and appends to it: only the bytes that
+  " were there at the start are visited, the added ones are kept.
+  for F in ['map', 'filter']
+    let g:fb = 0z1122
+    let g:calls = 0
+    func s:Grow(i, v)
+      let g:calls += 1
+      if g:calls < 100
+        unlockvar g:fb
+        call add(g:fb, 0x22)
+      endif
+      return a:v
+    endfunc
+    call call(F, [g:fb, function('s:Grow')])
+    call assert_equal(2, g:calls, F)
+    call assert_equal(0z11222222, g:fb, F)
+    delfunc s:Grow
+  endfor
+  unlet g:fb g:calls
 endfunc
 
 " map() item in blob
@@ -599,6 +668,8 @@ func Test_blob_index()
       call assert_equal(3, index(0z11110111, 0x11, -2))
       call assert_equal(0, index(0z11110111, 0x11, -10))
       call assert_equal(-1, index(test_null_blob(), 1))
+      call assert_equal(-1, index(0z001122, 0, 0x100000000))
+      call assert_equal(-1, index(0z001122, 0x22, 0x100000002))
   END
   call v9.CheckLegacyAndVim9Success(lines)
 endfunc
@@ -752,6 +823,20 @@ func Test_blob2list()
   call assert_equal([], blob2list(test_null_blob()))
 endfunc
 
+func Test_blob2list_edit_result()
+  let b = list2blob(range(256))
+  let l = blob2list(b)
+  call assert_equal(range(256), l)
+  call assert_equal(range(1, 254), remove(l, 1, 254))
+  call insert(l, 42, 1)
+  call add(l, 99)
+  call reverse(l)
+  call assert_equal([99, 255, 42, 0], l)
+  let l[1] = 'changed'
+  call assert_equal([99, 'changed', 42, 0], l)
+  call assert_equal(list2blob(range(256)), b)
+endfunc
+
 " Tests for the list2blob() function
 func Test_list2blob()
   call assert_fails('let b = list2blob(0z10)', 'E1211: List required for argument 1')
@@ -776,6 +861,21 @@ func Test_list2blob()
   call assert_equal(0z00010203, list2blob(range(4)))
 endfunc
 
+func Test_list2blob_large()
+  let values = repeat(range(256), 32)
+  let b = list2blob(values)
+  call assert_equal(values, blob2list(b))
+  call add(b, 42)
+  call assert_equal(42, remove(b, -1))
+  call assert_equal(values, blob2list(b))
+  call assert_equal(range(255, 0, -1), blob2list(list2blob(range(255, 0, -1))))
+
+  call add(values, 256)
+  call assert_fails('call list2blob(values)', 'E1239:')
+  let values[-1] = []
+  call assert_fails('call list2blob(values)', 'E745:')
+endfunc
+
 " The following used to cause an out-of-bounds memory access
 func Test_blob2string()
   let v = '0z' .. repeat('01010101.', 444)
@@ -795,6 +895,10 @@ func Test_blob_repeat()
   call assert_equal(0z, repeat(0z1234, 0))
   call assert_equal(0z1234, repeat(0z1234, 1))
   call assert_equal(0z12341234, repeat(0z1234, 2))
+
+  " Overflow test
+  call assert_fails('call repeat(0z010203040506, 715827883)', 'E1510:')
+  call assert_fails('call repeat(0z12, 4294967297)', 'E1510:')
 endfunc
 
 " Test for blob allocation failure

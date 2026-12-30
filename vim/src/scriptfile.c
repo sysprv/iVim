@@ -23,7 +23,7 @@ static garray_T		ga_loaded = {0, 0, sizeof(char_u *), 4, NULL};
 static int		last_current_SID_seq = 0;
 #endif
 
-static int do_source_ext(char_u *fname, int check_other, int is_vimrc, int *ret_sid, exarg_T *eap, int clearvars, int dryrun);
+static int do_source_ext(char_u *fname, int check_other, int is_vimrc, int *ret_sid, exarg_T *eap, int clearvars);
 
 /*
  * Initialize the execution stack.
@@ -573,6 +573,34 @@ find_script_callback(char_u *fname, void *cookie)
 }
 #endif
 
+#ifdef MSWIN
+/*
+ * Return TRUE if "p" is a plain literal path that gen_expand_wildcards() would
+ * not transform (no wildcards, environment variables, backticks, leading '~',
+ * or backslash escapes).
+ */
+    static int
+win32_is_simple_path(char_u *p)
+{
+    if (*p == NUL || *p == '~' || *p == '`')
+	return FALSE;
+    for ( ; *p != NUL; )
+    {
+	if (*p < 0x80)
+	{
+	    if (*p == '*' || *p == '?' || *p == '[' || *p == '~'
+		    || *p == '$' || *p == '%' || *p == '`'
+		    || (*p == '\\' && rem_backslash(p)))
+		return FALSE;
+	    ++p;
+	}
+	else
+	    MB_PTR_ADV(p);
+    }
+    return TRUE;
+}
+#endif
+
 /*
  * Find the patterns in "name" in all directories in "path" and invoke
  * "callback(fname, cookie)".
@@ -689,6 +717,32 @@ do_in_path(
 		    }
 
 		    // Expand wildcards, invoke the callback for each match.
+#ifdef MSWIN
+		    if (win32_is_simple_path(buf.string))
+		    {
+			int isdir;
+
+			if (win32_file_exists_isdir(buf.string, &isdir) == OK
+				&& ((flags & DIP_DIR) ? isdir : !isdir)
+# ifdef FNAME_ILLEGAL
+				&& vim_strpbrk(buf.string,
+						(char_u *)FNAME_ILLEGAL) == NULL
+# endif
+			   )
+			{
+			    char_u *found = vim_strsave(buf.string);
+
+			    if (found != NULL)
+			    {
+				slash_adjust(found);
+				(*callback)(found, cookie);
+				vim_free(found);
+				did_one = TRUE;
+			    }
+			}
+		    }
+		    else
+#endif
 		    if (gen_expand_wildcards(1, &buf.string, &num_files, &files,
 				  (flags & DIP_DIR) ? EW_DIR : EW_FILE) == OK)
 		    {
@@ -1398,7 +1452,6 @@ ExpandPackAddDir(
 cmd_source(char_u *fname, exarg_T *eap)
 {
     int clearvars = FALSE;
-    int dryrun = FALSE;
 
     if (*fname != NUL && STRNCMP(fname, "++clear", 7) == 0)
     {
@@ -1410,12 +1463,6 @@ cmd_source(char_u *fname, exarg_T *eap)
 	    semsg(_(e_invalid_argument_str), eap->arg);
 	    return;
 	}
-    }
-    else if (STRNCMP(fname, "++dryrun", 8) == 0
-				    && (fname[8] == NUL || fname[8] == ' '))
-    {
-	dryrun = TRUE;
-	fname = skipwhite(fname + 8);
     }
 
     if (*fname != NUL && eap != NULL && eap->addr_count > 0)
@@ -1432,7 +1479,7 @@ cmd_source(char_u *fname, exarg_T *eap)
 	    emsg(_(e_argument_required));
 	else
 	    // source ex commands from the current buffer
-	    do_source_ext(NULL, FALSE, DOSO_NONE, NULL, eap, clearvars, dryrun);
+	    do_source_ext(NULL, FALSE, DOSO_NONE, NULL, eap, clearvars);
     }
     else if (eap != NULL && eap->forceit)
 	// ":source!": read Normal mode commands
@@ -1449,8 +1496,7 @@ cmd_source(char_u *fname, exarg_T *eap)
 						 );
 
     // ":source" read ex commands
-    else if (do_source_ext(fname, FALSE, DOSO_NONE, NULL, NULL, FALSE, dryrun)
-								       == FAIL)
+    else if (do_source(fname, FALSE, DOSO_NONE, NULL) == FAIL)
 	semsg(_(e_cant_open_file_str), fname);
 }
 
@@ -1647,8 +1693,7 @@ do_source_ext(
     int		is_vimrc,	    // DOSO_ value
     int		*ret_sid UNUSED,
     exarg_T	*eap,
-    int		clearvars UNUSED,
-    int		dryrun UNUSED)
+    int		clearvars UNUSED)
 {
     source_cookie_T	    cookie;
     char_u		    *p;
@@ -1656,11 +1701,7 @@ do_source_ext(
     char_u		    *fname_exp = NULL;
     char_u		    *firstline = NULL;
     int			    retval = FAIL;
-    int			    source_autocmds = TRUE;
     sctx_T		    save_current_sctx;
-#ifdef FEAT_EVAL
-    int			    save_source_dryrun = source_dryrun;
-#endif
 #ifdef STARTUPTIME
     struct timeval	    tv_rel;
     struct timeval	    tv_start;
@@ -1676,6 +1717,7 @@ do_source_ext(
     int			    sid = -1;
     scriptitem_T	    *si = NULL;
     int			    save_estack_compiling = estack_compiling;
+    int			    save_is_export = is_export;
     ESTACK_CHECK_DECLARATION;
 #endif
 
@@ -1703,6 +1745,10 @@ do_source_ext(
     }
 #ifdef FEAT_EVAL
     estack_compiling = FALSE;
+    // An ":export" command may source the script, e.g. for an autoload
+    // import used in its value.  That does not export what the script
+    // defines.
+    is_export = FALSE;
 
     // See if we loaded this script before.
     sid = find_script_by_name(fname_exp);
@@ -1716,16 +1762,12 @@ do_source_ext(
     }
 #endif
 
-#ifdef FEAT_EVAL
-    // Also applies to the scripts this one imports.
-    if (dryrun)
-	source_dryrun = TRUE;
-    // Nothing is sourced in a dry run, no Source* autocommand either.
-    source_autocmds = !source_dryrun;
-#endif
-
     // Apply SourceCmd autocommands, they should get the file and source it.
-    if (source_autocmds && has_autocmd(EVENT_SOURCECMD, fname_exp, NULL)
+    // When sourcing a file "fname_exp" was made a full path name by
+    // fix_fname() above, avoid expanding it again.
+    if ((fname == NULL
+		? has_autocmd(EVENT_SOURCECMD, fname_exp, NULL)
+		: has_autocmd_fullname(EVENT_SOURCECMD, fname_exp, NULL))
 	    && apply_autocmds(EVENT_SOURCECMD, fname_exp, fname_exp,
 							       FALSE, curbuf))
     {
@@ -1742,8 +1784,7 @@ do_source_ext(
     }
 
     // Apply SourcePre autocommands, they may get the file.
-    if (source_autocmds)
-	apply_autocmds(EVENT_SOURCEPRE, fname_exp, fname_exp, FALSE, curbuf);
+    apply_autocmds(EVENT_SOURCEPRE, fname_exp, fname_exp, FALSE, curbuf);
 
     if (!cookie.source_from_buf)
     {
@@ -1976,18 +2017,6 @@ do_source_ext(
 				     DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_REPEAT);
     retval = OK;
 
-#ifdef FEAT_EVAL
-    if (dryrun)
-    {
-	exarg_T	ea;
-
-	// Compile what was defined.
-	CLEAR_FIELD(ea);
-	ea.arg = (char_u *)"";
-	ex_defcompile(&ea);
-    }
-#endif
-
 #ifdef FEAT_PROFILE
     if (do_profiling == PROF_YES)
     {
@@ -2027,7 +2056,7 @@ do_source_ext(
     }
 #endif
 
-    if (!got_int && source_autocmds)
+    if (!got_int)
 	trigger_source_post = TRUE;
 
 #ifdef FEAT_EVAL
@@ -2119,7 +2148,7 @@ theend:
     sticky_cmdmod_flags = save_sticky_cmdmod_flags;
 #ifdef FEAT_EVAL
     estack_compiling = save_estack_compiling;
-    source_dryrun = save_source_dryrun;
+    is_export = save_is_export;
 #endif
     return retval;
 }
@@ -2131,8 +2160,7 @@ do_source(
     int		is_vimrc,	    // DOSO_ value
     int		*ret_sid)
 {
-    return do_source_ext(fname, check_other, is_vimrc, ret_sid, NULL, FALSE,
-									FALSE);
+    return do_source_ext(fname, check_other, is_vimrc, ret_sid, NULL, FALSE);
 }
 
 
@@ -2486,8 +2514,10 @@ get_one_sourceline(source_cookie_T *sp)
 	have_read = TRUE;
 	ga.ga_len = len;
 
-	// If the line was longer than the buffer, read more.
-	if (ga.ga_maxlen - ga.ga_len == 1 && buf[len - 1] != '\n')
+	// If the line was longer than the buffer, read more.  A line of a
+	// buffer was taken as a whole.
+	if (!sp->source_from_buf && ga.ga_maxlen - ga.ga_len == 1
+						       && buf[len - 1] != '\n')
 	    continue;
 
 	if (len >= 1 && buf[len - 1] == '\n')	// remove trailing NL

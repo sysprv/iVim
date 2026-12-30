@@ -921,8 +921,17 @@ prop_add_one(
 	buf->b_ml.ml_flags |= ML_LINE_DIRTY;
     }
 
+    if (buf == curbuf)
+	ins_compl_clear_saved_props();
     changed_line_display_buf(buf);
-    changed_lines_buf(buf, start_lnum, end_lnum + 1, 0);
+    if (text_arg != NULL)
+	// Virtual text may change the height of the lines.
+	changed_lines_buf(buf, start_lnum, end_lnum + 1, 0);
+    else
+	// Only the highlighting changes, keep the syntax state of the lines,
+	// recomputing it can be slow when the lines are far apart.  The callers
+	// use redraw_buf_later() for popup windows.
+	redraw_buf_range_later(buf, start_lnum, end_lnum);
     res = OK;
 
 theend:
@@ -1406,7 +1415,7 @@ text_prop_compare(const void *s1, const void *s2)
 
     // for a property with text the id can be used as tie breaker
     if (tp1->tp_id < 0)
-	return tp1->tp_id > tp2->tp_id ? 1 : -1;
+	return tp1->tp_id == tp2->tp_id ? 0 : tp1->tp_id > tp2->tp_id ? 1 : -1;
 
     return 0;
 }
@@ -1570,6 +1579,94 @@ set_text_props(linenr_T lnum, textprop_T *tps, int count)
 	curbuf->b_ml.ml_line_len = total_len;
 	curbuf->b_ml.ml_flags |= ML_LINE_DIRTY;
     }
+}
+
+/*
+ * Save the raw text properties of line "lnum" in "saved".
+ * Returns the combined flags of the properties.
+ */
+    static int
+save_line_props(linenr_T lnum, string_T *saved)
+{
+    char_u  *props;
+    int	    count;
+    int	    flags = 0;
+
+    if (!curbuf->b_has_textprop || lnum < 1 || lnum > curbuf->b_ml.ml_line_count
+	    || (count = get_text_props(curbuf, lnum, &props, FALSE)) == 0)
+	return 0;
+    saved->length = curbuf->b_ml.ml_line_len - (ml_get_len(lnum) + 1);
+    saved->string = vim_memsave(props - PROP_COUNT_SIZE, saved->length);
+    if (saved->string == NULL)
+    {
+	saved->length = 0;
+	return 0;
+    }
+    for (int i = 0; i < count; ++i)
+    {
+	textprop_T prop;
+
+	mch_memmove(&prop, props + i * sizeof(textprop_T), sizeof(textprop_T));
+	flags |= prop.tp_flags;
+    }
+    return flags;
+}
+
+/*
+ * Replace the text properties of line "lnum" with those in "saved".
+ */
+    static bool
+restore_line_props(linenr_T lnum, string_T *saved)
+{
+    char_u  *text;
+    size_t  textlen;
+    char_u  *newtext;
+
+    if (saved->string == NULL || lnum < 1 || lnum > curbuf->b_ml.ml_line_count)
+	return false;
+    text = ml_get_buf(curbuf, lnum, TRUE);
+    textlen = ml_get_len(lnum) + 1;
+    newtext = alloc(textlen + saved->length);
+    if (newtext == NULL)
+	return false;
+    mch_memmove(newtext, text, textlen);
+    mch_memmove(newtext + textlen, saved->string, saved->length);
+    if (curbuf->b_ml.ml_flags & (ML_LINE_DIRTY | ML_ALLOCATED))
+	vim_free(curbuf->b_ml.ml_line_ptr);
+    curbuf->b_ml.ml_line_ptr = newtext;
+    curbuf->b_ml.ml_line_len = (colnr_T)(textlen + saved->length);
+    curbuf->b_ml.ml_line_textlen = (colnr_T)textlen;
+    curbuf->b_ml.ml_flags |= ML_LINE_DIRTY;
+    return true;
+}
+
+/*
+ * Save the text properties of line "lnum" in saved[1].  When a property
+ * continues in a neighbor line also save that line in saved[0] / saved[2],
+ * deleting text may remove the continuation flags there.
+ */
+    void
+save_text_props(linenr_T lnum, string_T *saved)
+{
+    int	flags = save_line_props(lnum, &saved[1]);
+
+    if (flags & TP_FLAG_CONT_PREV)
+	save_line_props(lnum - 1, &saved[0]);
+    if (flags & TP_FLAG_CONT_NEXT)
+	save_line_props(lnum + 1, &saved[2]);
+}
+
+/*
+ * Put back the text properties saved by save_text_props().
+ */
+    bool
+restore_text_props(linenr_T lnum, string_T *saved)
+{
+    if (!restore_line_props(lnum, &saved[1]))
+	return false;
+    restore_line_props(lnum - 1, &saved[0]);
+    restore_line_props(lnum + 1, &saved[2]);
+    return true;
 }
 
 /*
@@ -1839,8 +1936,10 @@ f_prop_clear(typval_T *argvars, typval_T *rettv UNUSED)
     linenr_T start;
     linenr_T end;
     linenr_T lnum;
+    linenr_T first_changed = 0;
+    linenr_T last_changed = 0;
+    bool     removed_text = false;
     buf_T    *buf = curbuf;
-    int	    did_clear = FALSE;
 
     if (in_vim9script()
 	    && (check_for_number_arg(argvars, 0) == FAIL
@@ -1879,15 +1978,34 @@ f_prop_clear(typval_T *argvars, typval_T *rettv UNUSED)
 		break;
 	    if (um.prop_count > 0)
 	    {
-		did_clear = TRUE;
 		for (idx = um.prop_count - 1; idx >= 0; --idx)
+		{
+		    if (um.props[idx].tp_id < 0)
+			removed_text = true;
 		    um_delete_prop(&um, idx);
+		}
+		if (first_changed == 0)
+		    first_changed = lnum;
+		last_changed = lnum;
 	    }
 	}
 	um_close(&um);
     }
-    if (did_clear)
-	redraw_buf_later(buf, UPD_NOT_VALID);
+    if (buf == curbuf)
+	ins_compl_clear_saved_props();
+    if (first_changed > 0)
+    {
+	// Like prop_remove(): the cursor position may change.
+	changed_line_display_buf(buf);
+	if (removed_text)
+	    // Virtual text may change the height of the lines.
+	    changed_lines_buf(buf, first_changed, last_changed + 1, 0);
+	else
+	    // Only the highlighting changes, keep the syntax state.
+	    redraw_buf_range_later(buf, first_changed, last_changed);
+	redraw_buf_later(buf, UPD_VALID);
+	popup_textprop_removed(buf);
+    }
 }
 
 /*
@@ -2366,7 +2484,9 @@ f_prop_remove(typval_T *argvars, typval_T *rettv)
     linenr_T	lnum;
     linenr_T	first_changed = 0;
     linenr_T	last_changed = 0;
+    bool	removed_text = false;
     dict_T	*dict;
+    dictitem_T	*di;
     buf_T	*buf = curbuf;
     int		do_all;
     int		id = -MAXCOL;
@@ -2422,17 +2542,19 @@ f_prop_remove(typval_T *argvars, typval_T *rettv)
 	    return;
 	type_id = type->pt_id;
     }
-    if (dict_has_key(dict, "types"))
+    di = dict_find(dict, (char_u *)"types", -1);
+    if (di != NULL && di->di_tv.v_type == VAR_LIST)
     {
-	typval_T types;
-	listitem_T *li = NULL;
+	list_T	    *types = di->di_tv.vval.v_list;
+	listitem_T  *li = NULL;
 
-	dict_get_tv(dict, "types", &types);
-	if (types.v_type == VAR_LIST && types.vval.v_list->lv_len > 0)
+	if (types != NULL && types->lv_len > 0)
 	{
-	    type_ids = alloc( sizeof(int) * types.vval.v_list->lv_len );
+	    type_ids = ALLOC_MULT(int, types->lv_len);
+	    if (type_ids == NULL)
+		return;
 
-	    FOR_ALL_LIST_ITEMS(types.vval.v_list, li)
+	    FOR_ALL_LIST_ITEMS(types, li)
 	    {
 		proptype_T *prop_type;
 
@@ -2505,6 +2627,8 @@ f_prop_remove(typval_T *argvars, typval_T *rettv)
 		if (both ? matches_id && matches_type
 			 : matches_id || matches_type)
 		{
+		    if (prop->tp_id < 0)
+			removed_text = true;
 		    um_delete_prop(&um, idx);
 
 		    if (first_changed == 0)
@@ -2519,11 +2643,19 @@ f_prop_remove(typval_T *argvars, typval_T *rettv)
 	um_close(&um);
     }
 
+    if (buf == curbuf)
+	ins_compl_clear_saved_props();
     if (first_changed > 0)
     {
 	changed_line_display_buf(buf);
-	changed_lines_buf(buf, first_changed, last_changed + 1, 0);
+	if (removed_text)
+	    // Virtual text may change the height of the lines.
+	    changed_lines_buf(buf, first_changed, last_changed + 1, 0);
+	else
+	    // Only the highlighting changes, keep the syntax state.
+	    redraw_buf_range_later(buf, first_changed, last_changed);
 	redraw_buf_later(buf, UPD_VALID);
+	popup_textprop_removed(buf);
     }
 
 cleanup_prop_remove:
@@ -2781,6 +2913,8 @@ f_prop_type_get(typval_T *argvars, typval_T *rettv)
     dict_add_number(d, "priority", prop->pt_priority);
     dict_add_number(d, "combine",
 	    (prop->pt_flags & PT_FLAG_COMBINE) ? 1 : 0);
+    dict_add_number(d, "override",
+	    (prop->pt_flags & PT_FLAG_OVERRIDE) ? 1 : 0);
     dict_add_number(d, "start_incl",
 	    (prop->pt_flags & PT_FLAG_INS_START_INCL) ? 1 : 0);
     dict_add_number(d, "end_incl",
@@ -3279,6 +3413,181 @@ prepend_joined_props(
 	}
     }
     um_abort(&r_um);
+}
+
+/*
+ * Remember in "gap" that "flag" was cleared on "prop", on the line "which".
+ */
+    static void
+remember_cleared_prop(garray_T *gap, int which, textprop_T *prop, int flag)
+{
+    undoprop_T	*up;
+
+    if (which == UNDOPROP_NONE)
+	return;
+    if (gap->ga_itemsize == 0)
+	ga_init2(gap, sizeof(undoprop_T), 4);
+    if (ga_grow(gap, 1) == FAIL)
+	return;
+    up = (undoprop_T *)gap->ga_data + gap->ga_len++;
+    up->up_which = which;
+    up->up_type = prop->tp_type;
+    up->up_id = prop->tp_id;
+    up->up_col = prop->tp_col;
+    up->up_flag = flag;
+}
+
+/*
+ * Clear the continuation flags between line "lnum" and the line below it that
+ * have no partner in the other line.  A property is split there then.  What
+ * is cleared on the line above is remembered in "gap" as "above_which", on
+ * the line below as "below_which".
+ */
+    void
+adjust_props_for_undo(
+	buf_T	    *buf,
+	linenr_T    lnum,
+	garray_T    *gap,
+	int	    above_which,
+	int	    below_which)
+{
+    unpacked_memline_T	above;
+    unpacked_memline_T	below;
+    bool		*paired = NULL;
+    bool		above_changed = false;
+    bool		below_changed = false;
+    bool		cont_next = false;
+
+    if (!buf->b_has_textprop || lnum < 1 || lnum >= buf->b_ml.ml_line_count)
+	return;
+
+    above = um_open_at(buf, lnum, 0);
+    if (above.buf == NULL)
+	return;
+    for (int i = 0; i < above.prop_count; ++i)
+	if (above.props[i].tp_flags & TP_FLAG_CONT_NEXT)
+	    cont_next = true;
+    // Loading the line below may invalidate the text of "above", copy it when
+    // it may have to be stored.
+    if (cont_next && !um_detach(&above))
+    {
+	um_abort(&above);
+	return;
+    }
+
+    below = um_open_at(buf, lnum + 1, 0);
+    if (below.buf == NULL)
+    {
+	um_abort(&above);
+	return;
+    }
+    if (below.prop_count > 0)
+    {
+	paired = ALLOC_CLEAR_MULT(bool, below.prop_count);
+	if (paired == NULL)
+	    goto theend;
+    }
+
+    for (int i = 0; i < above.prop_count; ++i)
+    {
+	textprop_T  *prop = &above.props[i];
+	bool	    found = false;
+
+	if (!(prop->tp_flags & TP_FLAG_CONT_NEXT))
+	    continue;
+	for (int j = 0; j < below.prop_count; ++j)
+	{
+	    textprop_T *next = &below.props[j];
+
+	    if (!paired[j] && (next->tp_flags & TP_FLAG_CONT_PREV)
+		    && next->tp_id == prop->tp_id
+		    && next->tp_type == prop->tp_type)
+	    {
+		paired[j] = true;
+		found = true;
+		break;
+	    }
+	}
+	if (!found)
+	{
+	    prop->tp_flags &= ~TP_FLAG_CONT_NEXT;
+	    above_changed = true;
+	    remember_cleared_prop(gap, above_which, prop, TP_FLAG_CONT_NEXT);
+	}
+    }
+
+    for (int j = 0; j < below.prop_count; ++j)
+    {
+	if (!(below.props[j].tp_flags & TP_FLAG_CONT_PREV) || paired[j])
+	    continue;
+	if (!below.detached && !um_detach(&below))
+	    break;
+	below.props[j].tp_flags &= ~TP_FLAG_CONT_PREV;
+	below_changed = true;
+	remember_cleared_prop(gap, below_which, &below.props[j],
+							   TP_FLAG_CONT_PREV);
+    }
+
+theend:
+    if (below_changed)
+	um_close(&below);
+    else
+	um_abort(&below);
+    if (above_changed)
+	um_close(&above);
+    else
+	um_abort(&above);
+    vim_free(paired);
+}
+
+/*
+ * Give back to line "lnum" the continuation flags "gap" has for "which",
+ * those cleared when the undo block was applied the other way.  A property
+ * that is no longer there is skipped.
+ */
+    void
+restore_props_for_undo(
+	buf_T	    *buf,
+	linenr_T    lnum,
+	garray_T    *gap,
+	int	    which)
+{
+    unpacked_memline_T	um;
+    bool		changed = false;
+
+    if (!buf->b_has_textprop || gap->ga_len == 0 || lnum < 1
+					  || lnum > buf->b_ml.ml_line_count)
+	return;
+    um = um_open_at(buf, lnum, 0);
+    if (um.buf == NULL)
+	return;
+    for (int r = 0; r < gap->ga_len; ++r)
+    {
+	undoprop_T  *up = (undoprop_T *)gap->ga_data + r;
+
+	if (up->up_which != which)
+	    continue;
+	for (int i = 0; i < um.prop_count; ++i)
+	{
+	    textprop_T *prop = &um.props[i];
+
+	    if (prop->tp_type != up->up_type || prop->tp_id != up->up_id
+		    || prop->tp_col != up->up_col
+		    || (prop->tp_flags & up->up_flag))
+		continue;
+	    if (!um.detached && !um_detach(&um))
+		goto theend;
+	    um.props[i].tp_flags |= up->up_flag;
+	    changed = true;
+	    break;
+	}
+    }
+
+theend:
+    if (changed)
+	um_close(&um);
+    else
+	um_abort(&um);
 }
 
     bool

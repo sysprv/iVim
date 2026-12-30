@@ -76,8 +76,8 @@ Working order set by the user (2026-12-30): integrate first, then bugs. Per
 step: change, `scripts/smoke-test.sh`, review the diff, update the wiki,
 commit locally. No pushing; ask before anything goes to the phone.
 
-- Done: steps 1 to 3.
-- Next: step 4 with the newest vim (rehearsed with 9.2.1629), then step 5.
+- Done: steps 1 to 4 (vim is at 9.2.1629; not on the phone yet).
+- Next: step 5.
 - After that, the bugs found by the smoke test ([known-issues](known-issues.md)),
   starting with the terminal wipe that kills iVim.
 
@@ -89,11 +89,9 @@ commit locally. No pushing; ask before anything goes to the phone.
    commands in the completion list that iVim doesn't have).
 3. **Only upstream files in `vim/`**: done; it differs from upstream only in
    the 20 patched files in `src/` ([vim-upgrade](vim-upgrade.md)).
-4. **`scripts/update-vim.sh <tag>`**: the three-way merge, regenerated files
-   and the project's source list, plus a check that `vim/` differs from the
-   pristine tag only in an allowed list of files. A script rather than a
-   vendor branch, because squashing would lose the merge history. First use:
-   the newest vim.
+4. **`scripts/update-vim.sh`**: done ([vim-upgrade](vim-upgrade.md)). A script
+   rather than a vendor branch, because squashing would lose the merge
+   history.
 5. **python3**: pinned download with checksum in `fetch-frameworks.sh`, a
    build phase for the modules, standard library without tests.
 6. **ivish and `ios_term.m`**: keep our own copy of ivish; fix the lock and

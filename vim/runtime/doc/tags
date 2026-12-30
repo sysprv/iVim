@@ -426,6 +426,7 @@ $quote	eval.txt	/*$quote*
 'imactivatefunc'	options.txt	/*'imactivatefunc'*
 'imactivatekey'	options.txt	/*'imactivatekey'*
 'imaf'	options.txt	/*'imaf'*
+'imageprotocol'	options.txt	/*'imageprotocol'*
 'imak'	options.txt	/*'imak'*
 'imc'	options.txt	/*'imc'*
 'imcmdline'	options.txt	/*'imcmdline'*
@@ -451,6 +452,7 @@ $quote	eval.txt	/*$quote*
 'inf'	options.txt	/*'inf'*
 'infercase'	options.txt	/*'infercase'*
 'insertmode'	options.txt	/*'insertmode'*
+'ipc'	options.txt	/*'ipc'*
 'is'	options.txt	/*'is'*
 'isf'	options.txt	/*'isf'*
 'isfname'	options.txt	/*'isfname'*
@@ -1240,11 +1242,13 @@ $quote	eval.txt	/*$quote*
 'tbidi'	options.txt	/*'tbidi'*
 'tbis'	options.txt	/*'tbis'*
 'tbs'	options.txt	/*'tbs'*
+'tbw'	options.txt	/*'tbw'*
 'tc'	options.txt	/*'tc'*
 'tcl'	options.txt	/*'tcl'*
 'tcldll'	options.txt	/*'tcldll'*
 'tenc'	options.txt	/*'tenc'*
 'term'	options.txt	/*'term'*
+'termbackgroundwait'	options.txt	/*'termbackgroundwait'*
 'termbidi'	options.txt	/*'termbidi'*
 'termencoding'	options.txt	/*'termencoding'*
 'termguicolors'	options.txt	/*'termguicolors'*
@@ -1471,11 +1475,7 @@ $quote	eval.txt	/*$quote*
 +iconv	various.txt	/*+iconv*
 +iconv/dyn	various.txt	/*+iconv\/dyn*
 +image	various.txt	/*+image*
-+image_cairo	various.txt	/*+image_cairo*
-+image_gdi	various.txt	/*+image_gdi*
-+image_gdk	various.txt	/*+image_gdk*
-+image_kitty	various.txt	/*+image_kitty*
-+image_sixel	various.txt	/*+image_sixel*
++image_popup	various.txt	/*+image_popup*
 +insert_expand	various.txt	/*+insert_expand*
 +ipv6	various.txt	/*+ipv6*
 +job	various.txt	/*+job*
@@ -3426,7 +3426,6 @@ $quote	eval.txt	/*$quote*
 :sort-uniq	change.txt	/*:sort-uniq*
 :source	repeat.txt	/*:source*
 :source!	repeat.txt	/*:source!*
-:source-dryrun	repeat.txt	/*:source-dryrun*
 :source-range	repeat.txt	/*:source-range*
 :source_crnl	repeat.txt	/*:source_crnl*
 :sp	windows.txt	/*:sp*
@@ -3465,8 +3464,10 @@ $quote	eval.txt	/*$quote*
 :star-compatible	repeat.txt	/*:star-compatible*
 :star-visual-range	cmdline.txt	/*:star-visual-range*
 :start	insert.txt	/*:start*
+:startg	insert.txt	/*:startg*
 :startgreplace	insert.txt	/*:startgreplace*
 :startinsert	insert.txt	/*:startinsert*
+:startr	insert.txt	/*:startr*
 :startreplace	insert.txt	/*:startreplace*
 :static	vim9class.txt	/*:static*
 :stj	tagsrch.txt	/*:stj*
@@ -3534,6 +3535,7 @@ $quote	eval.txt	/*$quote*
 :syn-oneline	syntax.txt	/*:syn-oneline*
 :syn-pattern	syntax.txt	/*:syn-pattern*
 :syn-pattern-offset	syntax.txt	/*:syn-pattern-offset*
+:syn-performance	syntax.txt	/*:syn-performance*
 :syn-priority	syntax.txt	/*:syn-priority*
 :syn-qstart	syntax.txt	/*:syn-qstart*
 :syn-region	syntax.txt	/*:syn-region*
@@ -4231,6 +4233,7 @@ DirChangedPre	autocmd.txt	/*DirChangedPre*
 E	motion.txt	/*E*
 E10	message.txt	/*E10*
 E100	diff.txt	/*E100*
+E1000	vim9.txt	/*E1000*
 E1001	eval.txt	/*E1001*
 E1002	eval.txt	/*E1002*
 E1003	vim9.txt	/*E1003*
@@ -4343,6 +4346,7 @@ E1104	vim9.txt	/*E1104*
 E1105	vim9.txt	/*E1105*
 E1106	vim9.txt	/*E1106*
 E1107	eval.txt	/*E1107*
+E1108	builtin.txt	/*E1108*
 E1109	builtin.txt	/*E1109*
 E111	eval.txt	/*E111*
 E1110	builtin.txt	/*E1110*
@@ -4372,9 +4376,9 @@ E1131	vim9.txt	/*E1131*
 E1132	builtin.txt	/*E1132*
 E1133	vim9.txt	/*E1133*
 E1134	vim9.txt	/*E1134*
-E1135	eval.txt	/*E1135*
+E1135	vim9.txt	/*E1135*
 E1136	map.txt	/*E1136*
-E1138	eval.txt	/*E1138*
+E1138	vim9.txt	/*E1138*
 E1139	vim9.txt	/*E1139*
 E114	eval.txt	/*E114*
 E1140	eval.txt	/*E1140*
@@ -4473,7 +4477,6 @@ E1223	vim9.txt	/*E1223*
 E1224	vim9.txt	/*E1224*
 E1225	vim9.txt	/*E1225*
 E1226	vim9.txt	/*E1226*
-E1227	vim9.txt	/*E1227*
 E1228	vim9.txt	/*E1228*
 E1229	eval.txt	/*E1229*
 E123	userfunc.txt	/*E123*
@@ -4499,9 +4502,8 @@ E1247	cmdline.txt	/*E1247*
 E1248	vim9.txt	/*E1248*
 E1249	syntax.txt	/*E1249*
 E125	userfunc.txt	/*E125*
-E1250	vim9.txt	/*E1250*
+E1250	builtin.txt	/*E1250*
 E1251	vim9.txt	/*E1251*
-E1252	vim9.txt	/*E1252*
 E1253	vim9.txt	/*E1253*
 E1254	vim9.txt	/*E1254*
 E1255	map.txt	/*E1255*
@@ -4697,7 +4699,10 @@ E1434	vim9.txt	/*E1434*
 E1435	vim9class.txt	/*E1435*
 E1436	vim9class.txt	/*E1436*
 E1437	eval.txt	/*E1437*
+E1438	vim9.txt	/*E1438*
+E1439	vim9.txt	/*E1439*
 E144	various.txt	/*E144*
+E1440	vim9class.txt	/*E1440*
 E145	starting.txt	/*E145*
 E146	change.txt	/*E146*
 E147	repeat.txt	/*E147*
@@ -4793,6 +4798,12 @@ E158	sign.txt	/*E158*
 E1581	vim9.txt	/*E1581*
 E1582	channel.txt	/*E1582*
 E1583	channel.txt	/*E1583*
+E1584	builtin.txt	/*E1584*
+E1585	options.txt	/*E1585*
+E1586	options.txt	/*E1586*
+E1587	builtin.txt	/*E1587*
+E1588	eval.txt	/*E1588*
+E1589	remote.txt	/*E1589*
 E159	sign.txt	/*E159*
 E16	cmdline.txt	/*E16*
 E160	sign.txt	/*E160*
@@ -6374,6 +6385,7 @@ b:yaml_schema	syntax.txt	/*b:yaml_schema*
 baan-folding	syntax.txt	/*baan-folding*
 baan-syntax	syntax.txt	/*baan-syntax*
 baan.vim	syntax.txt	/*baan.vim*
+background-flash	options.txt	/*background-flash*
 backslash	intro.txt	/*backslash*
 backspace	intro.txt	/*backspace*
 backspace-delete	version4.txt	/*backspace-delete*
@@ -6392,6 +6404,7 @@ base64_decode()	builtin.txt	/*base64_decode()*
 base64_encode()	builtin.txt	/*base64_encode()*
 base_font_name_list	mbyte.txt	/*base_font_name_list*
 basic.vim	syntax.txt	/*basic.vim*
+bats.vim	syntax.txt	/*bats.vim*
 beep	options.txt	/*beep*
 beos	os_beos.txt	/*beos*
 better-python-interface	version7.txt	/*better-python-interface*
@@ -6462,9 +6475,10 @@ bug-fixes-9.3	version9.txt	/*bug-fixes-9.3*
 bug-reports	intro.txt	/*bug-reports*
 bugreport.vim	intro.txt	/*bugreport.vim*
 bugs	intro.txt	/*bugs*
-builtin-function-details	builtin.txt	/*builtin-function-details*
-builtin-function-list	builtin.txt	/*builtin-function-list*
 builtin-functions	builtin.txt	/*builtin-functions*
+builtin-functions-details	builtin.txt	/*builtin-functions-details*
+builtin-functions-errors	builtin.txt	/*builtin-functions-errors*
+builtin-functions-list	builtin.txt	/*builtin-functions-list*
 builtin-object-methods	vim9class.txt	/*builtin-object-methods*
 builtin-terms	term.txt	/*builtin-terms*
 builtin-tools	gui.txt	/*builtin-tools*
@@ -7208,8 +7222,10 @@ end-of-file	pattern.txt	/*end-of-file*
 enlightened-terminal	syntax.txt	/*enlightened-terminal*
 enum	vim9class.txt	/*enum*
 enum-constructor	vim9class.txt	/*enum-constructor*
+enum-export	vim9class.txt	/*enum-export*
 enum-name	vim9class.txt	/*enum-name*
 enum-ordinal	vim9class.txt	/*enum-ordinal*
+enum-type	vim9class.txt	/*enum-type*
 enum-values	vim9class.txt	/*enum-values*
 enumvalue	vim9class.txt	/*enumvalue*
 environ()	builtin.txt	/*environ()*
@@ -7261,6 +7277,7 @@ ex	starting.txt	/*ex*
 ex-cmd-index	index.txt	/*ex-cmd-index*
 ex-edit-index	index.txt	/*ex-edit-index*
 ex-flags	cmdline.txt	/*ex-flags*
+ex-text-input	insert.txt	/*ex-text-input*
 ex:	options.txt	/*ex:*
 except-autocmd	eval.txt	/*except-autocmd*
 except-autocmd-Cmd	eval.txt	/*except-autocmd-Cmd*
@@ -7555,6 +7572,7 @@ ft-asy-syntax	syntax.txt	/*ft-asy-syntax*
 ft-awk-plugin	filetype.txt	/*ft-awk-plugin*
 ft-bash-syntax	syntax.txt	/*ft-bash-syntax*
 ft-basic-syntax	syntax.txt	/*ft-basic-syntax*
+ft-bats-syntax	syntax.txt	/*ft-bats-syntax*
 ft-beancount-plugin	filetype.txt	/*ft-beancount-plugin*
 ft-c-omni	insert.txt	/*ft-c-omni*
 ft-c-syntax	syntax.txt	/*ft-c-syntax*
@@ -7783,11 +7801,11 @@ funcref()	builtin.txt	/*funcref()*
 function()	builtin.txt	/*function()*
 function-argument	userfunc.txt	/*function-argument*
 function-key	intro.txt	/*function-key*
-function-list	usr_41.txt	/*function-list*
 function-range-example	userfunc.txt	/*function-range-example*
 function-search-undo	userfunc.txt	/*function-search-undo*
 function_key	intro.txt	/*function_key*
 functions	eval.txt	/*functions*
+functions-lists	usr_41.txt	/*functions-lists*
 fuzzy-file-picker	cmdline.txt	/*fuzzy-file-picker*
 fuzzy-matching	pattern.txt	/*fuzzy-matching*
 fvwm.vim	syntax.txt	/*fvwm.vim*
@@ -8181,6 +8199,7 @@ getfsize()	builtin.txt	/*getfsize()*
 getftime()	builtin.txt	/*getftime()*
 getftype()	builtin.txt	/*getftype()*
 getimstatus()	builtin.txt	/*getimstatus()*
+getinfo()	builtin.txt	/*getinfo()*
 getjumplist()	builtin.txt	/*getjumplist()*
 getlatestvimscripts-install	pi_getscript.txt	/*getlatestvimscripts-install*
 getline()	builtin.txt	/*getline()*
@@ -8709,6 +8728,14 @@ if_sniff.txt	if_sniff.txt	/*if_sniff.txt*
 if_tcl.txt	if_tcl.txt	/*if_tcl.txt*
 ignore-errors	eval.txt	/*ignore-errors*
 ignore-timestamp	editing.txt	/*ignore-timestamp*
+image	popup.txt	/*image*
+image-animation	popup.txt	/*image-animation*
+image-backends	popup.txt	/*image-backends*
+image-functions	usr_41.txt	/*image-functions*
+image-options	popup.txt	/*image-options*
+image_add()	builtin.txt	/*image_add()*
+image_discard()	builtin.txt	/*image_discard()*
+image_info()	builtin.txt	/*image_info()*
 implements	vim9class.txt	/*implements*
 import-autoload	vim9.txt	/*import-autoload*
 import-legacy	vim9.txt	/*import-legacy*
@@ -9832,8 +9859,8 @@ popup-examples	popup.txt	/*popup-examples*
 popup-filter	popup.txt	/*popup-filter*
 popup-filter-errors	popup.txt	/*popup-filter-errors*
 popup-filter-mode	popup.txt	/*popup-filter-mode*
-popup-function-details	popup.txt	/*popup-function-details*
 popup-functions	popup.txt	/*popup-functions*
+popup-functions-details	popup.txt	/*popup-functions-details*
 popup-image	popup.txt	/*popup-image*
 popup-intro	popup.txt	/*popup-intro*
 popup-mapping	popup.txt	/*popup-mapping*
@@ -10416,6 +10443,7 @@ socketserver-address	remote.txt	/*socketserver-address*
 socketserver-clientserver	remote.txt	/*socketserver-clientserver*
 socketserver-differences	remote.txt	/*socketserver-differences*
 socketserver-name	remote.txt	/*socketserver-name*
+socketserver-security	remote.txt	/*socketserver-security*
 socketserver-x11	remote.txt	/*socketserver-x11*
 sort()	builtin.txt	/*sort()*
 sorting	change.txt	/*sorting*
@@ -11114,8 +11142,8 @@ terminal-debugger	terminal.txt	/*terminal-debugger*
 terminal-diff	terminal.txt	/*terminal-diff*
 terminal-diffscreendump	terminal.txt	/*terminal-diffscreendump*
 terminal-dumptest	terminal.txt	/*terminal-dumptest*
-terminal-function-details	terminal.txt	/*terminal-function-details*
 terminal-functions	usr_41.txt	/*terminal-functions*
+terminal-functions-details	terminal.txt	/*terminal-functions-details*
 terminal-info	term.txt	/*terminal-info*
 terminal-job-index	index.txt	/*terminal-job-index*
 terminal-key-codes	term.txt	/*terminal-key-codes*
@@ -11405,6 +11433,7 @@ v:foldend	eval.txt	/*v:foldend*
 v:foldlevel	eval.txt	/*v:foldlevel*
 v:foldstart	eval.txt	/*v:foldstart*
 v:hlsearch	eval.txt	/*v:hlsearch*
+v:imagebackend	eval.txt	/*v:imagebackend*
 v:insertmode	eval.txt	/*v:insertmode*
 v:key	eval.txt	/*v:key*
 v:lang	eval.txt	/*v:lang*
@@ -11723,6 +11752,7 @@ vim9-any-type	vim9.txt	/*vim9-any-type*
 vim9-autoload	vim9.txt	/*vim9-autoload*
 vim9-block	vim9.txt	/*vim9-block*
 vim9-boolean	vim9.txt	/*vim9-boolean*
+vim9-builtin-functions-errors	vim9.txt	/*vim9-builtin-functions-errors*
 vim9-class	vim9class.txt	/*vim9-class*
 vim9-class-type	vim9.txt	/*vim9-class-type*
 vim9-classes	vim9.txt	/*vim9-classes*
@@ -11992,6 +12022,7 @@ x	change.txt	/*x*
 x-input-method	mbyte.txt	/*x-input-method*
 x-resources	version5.txt	/*x-resources*
 x11-clientserver	remote.txt	/*x11-clientserver*
+x11-clientserver-gtk4	remote.txt	/*x11-clientserver-gtk4*
 x11-cut-buffer	gui_x11.txt	/*x11-cut-buffer*
 x11-selection	gui_x11.txt	/*x11-selection*
 xattr	editing.txt	/*xattr*

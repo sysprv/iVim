@@ -1,4 +1,4 @@
-*cmdline.txt*	For Vim version 9.2.  Last change: 2026 Aug 30
+*cmdline.txt*	For Vim version 9.2.  Last change: 2026 Dec 15
 
 
 		  VIM REFERENCE MANUAL	  by Bram Moolenaar
@@ -253,8 +253,9 @@ CTRL-M or CTRL-J		*c_CTRL-M* *c_CTRL-J* *c_<NL>* *c_<CR>* *c_CR*
 
 CTRL-[						*c_CTRL-[* *c_<Esc>* *c_Esc*
 <Esc>		When typed and 'x' not present in 'cpoptions', quit
-		Command-line mode without executing.  In macros or when 'x'
-		present in 'cpoptions', start entered command.
+		Command-line mode without executing, otherwise start entered
+		command (this is vi compatible).  Use CTRL-C in a mapping
+		to abandon the command-line (see below).
 		Note: If your <Esc> key is hard to hit on your keyboard, train
 		yourself to use CTRL-[.
 							*c_CTRL-C*
@@ -623,15 +624,16 @@ line.  If you want to use '|' in an argument, precede it with '\'.
 
 These commands see the '|' as their argument, and can therefore not be
 followed by another Vim command:
+    :append
     :argdo
     :autocmd
     :bufdo
     :cdo
     :cfdo
+    :change
     :command
     :cscope
     :debug
-    :eval
     :folddoopen
     :folddoclosed
     :function
@@ -639,6 +641,7 @@ followed by another Vim command:
     :help
     :helpfind
     :helpgrep
+    :insert
     :lcscope
     :ldo
     :lfdo
@@ -968,9 +971,9 @@ Visual Mode and Range
 These flags are supported by a selection of Ex commands.  They print the line
 that the cursor ends up after executing the command:
 
-	l	output like for |:list|
-	#	add line number
-	p	output like for |:print|
+	l	output like for `:list`
+	#	output like for `:number`
+	p	output like for `:print`
 
 The flags can be combined, thus "l#" uses both a line number and |:list| style
 output.

@@ -3,11 +3,12 @@
 
 # Source files for all source archives.
 SRC_ALL =	\
-		.gitattributes \
 		.git-blame-ignore-revs \
-		.github/MAINTAINERS \
+		.gitattributes \
 		.github/ISSUE_TEMPLATE/bug_report.yml \
 		.github/ISSUE_TEMPLATE/feature_request.md \
+		.github/MAINTAINERS \
+		.github/pull_request_template.md \
 		.github/workflows/ci-cygwin.yml \
 		.github/workflows/ci-linux.yml \
 		.github/workflows/ci-linux_asan.yml \
@@ -16,7 +17,6 @@ SRC_ALL =	\
 		.github/workflows/ci.yml \
 		.github/workflows/codeql-analysis.yml \
 		.github/workflows/coverity.yml \
-		.github/workflows/link-check.yml \
 		.github/actions/build_vim_on_linux/action.yml \
 		.github/actions/test_artifacts/action.yml \
 		.github/dependabot.yml \
@@ -25,16 +25,14 @@ SRC_ALL =	\
 		.clang-format \
 		.codecov.yml \
 		.editorconfig \
+		CODE_OF_CONDUCT.md \
 		ci/config.mk*.sed \
 		ci/gen_testset.py \
-		ci/if_ver*.vim \
 		ci/if_feat_check.vim \
-		ci/lychee.toml \
-		ci/setup-xvfb.sh \
-		ci/setup-weston.sh \
+		ci/if_ver*.vim \
 		ci/remove_snap.sh \
-		ci/ddebs.list \
-		ci/pinned-pkgs \
+		ci/setup-weston.sh \
+		ci/setup-xvfb.sh \
 		src/Make_all.mak \
 		src/Make_tags.mak \
 		src/README.md \
@@ -102,6 +100,10 @@ SRC_ALL =	\
 		src/hashtab.c \
 		src/help.c \
 		src/highlight.c \
+		src/image.c \
+		src/image.h \
+		src/image_kitty.c \
+		src/image_sixel.c \
 		src/indent.c \
 		src/insexpand.c \
 		src/job.c \
@@ -155,9 +157,6 @@ SRC_ALL =	\
 		src/session.c \
 		src/sha256.c \
 		src/sign.c \
-		src/sixel.c \
-		src/kitty.c \
-		src/cairo.c \
 		src/socketserver.c \
 		src/sound.c \
 		src/spell.c \
@@ -204,6 +203,8 @@ SRC_ALL =	\
 		src/xxd/xxd.c \
 		src/testdir/*.in \
 		src/testdir/*.py \
+		src/testdir/AGENTS.md \
+		src/testdir/AGENTS_AREAS.md \
 		src/testdir/Make_all.mak \
 		src/testdir/README.txt \
 		src/testdir/commondumps.vim \
@@ -322,6 +323,9 @@ SRC_ALL =	\
 		src/proto/hashtab.pro \
 		src/proto/help.pro \
 		src/proto/highlight.pro \
+		src/proto/image.pro \
+		src/proto/image_kitty.pro \
+		src/proto/image_sixel.pro \
 		src/proto/indent.pro \
 		src/proto/insexpand.pro \
 		src/proto/job.pro \
@@ -360,9 +364,6 @@ SRC_ALL =	\
 		src/proto/session.pro \
 		src/proto/sha256.pro \
 		src/proto/sign.pro \
-		src/proto/sixel.pro \
-		src/proto/kitty.pro \
-		src/proto/cairo.pro \
 		src/proto/socketserver.pro \
 		src/proto/sound.pro \
 		src/proto/spell.pro \
@@ -705,7 +706,6 @@ SRC_AMI =	\
 		src/Make_ami.mak \
 		src/os_amiga.c \
 		src/os_amiga.h \
-		src/os_amiga_stubs.c \
 		src/proto/os_amiga.pro \
 		src/testdir/Make_amiga.mak \
 		src/testdir/util/amiga.vim \

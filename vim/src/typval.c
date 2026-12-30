@@ -1124,8 +1124,9 @@ check_for_object_arg(typval_T *args, int idx)
     static int
 tv_class_alias(typval_T *tv)
 {
-    return tv->v_type == VAR_TYPEALIAS &&
-			tv->vval.v_typealias->ta_type->tt_type == VAR_OBJECT;
+    return tv->v_type == VAR_TYPEALIAS
+		&& tv->vval.v_typealias->ta_type->tt_type == VAR_OBJECT
+		&& tv->vval.v_typealias->ta_type->tt_class != NULL;
 }
 
 /*
@@ -1307,6 +1308,7 @@ tv_get_string_buf_chk_strict(typval_T *varp, char_u *buf, int strict)
 tv_stringify(typval_T *varp, char_u *buf)
 {
     if (varp->v_type == VAR_LIST
+	    || varp->v_type == VAR_TUPLE
 	    || varp->v_type == VAR_DICT
 	    || varp->v_type == VAR_BLOB
 	    || varp->v_type == VAR_FUNC
@@ -1880,6 +1882,16 @@ typval_compare_object(
 	int	    *res)
 {
     int res_match = type == EXPR_EQUAL || type == EXPR_IS ? TRUE : FALSE;
+
+    // Objects can only be compared for being equal or the same.  The check
+    // for an expression is done when compiling and evaluating it, this is
+    // for other callers, e.g. max() and min(), and in a legacy script.
+    if (type != EXPR_EQUAL && type != EXPR_NEQUAL
+	    && type != EXPR_IS && type != EXPR_ISNOT)
+    {
+	semsg(_(e_invalid_operation_for_str), vartype_name(VAR_OBJECT));
+	return FAIL;
+    }
 
     if (tv1->vval.v_object == NULL && tv2->vval.v_object == NULL)
     {
@@ -2990,6 +3002,24 @@ tv_get_buf_from_arg(typval_T *tv)
 	// issue errmsg for type error
 	(void)tv_get_number(tv);
     return buf;
+}
+
+/*
+ * Check that repeating "slen" items "n" times, does not
+ * overflow the int used for the resulting length.
+ */
+    int
+check_repeat_count(varnumber_T slen, varnumber_T n)
+{
+    // Use a division so that the multiplication cannot overflow.
+    if (n <= (varnumber_T)INT_MAX / slen)
+	return OK;
+
+    char	buf[NUMBUFLEN];
+
+    vim_snprintf(buf, sizeof(buf), "%lld", (long long)n);
+    semsg(_(e_val_too_large), buf);
+    return FAIL;
 }
 
 #endif // FEAT_EVAL

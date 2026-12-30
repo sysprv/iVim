@@ -2164,7 +2164,7 @@ nfa_regpiece(void)
 	    break;
 
 	case Magic('@'):
-	    c2 = (long)getdecchrs();
+	    c2 = get_at_limit();
 	    op = no_Magic(getchr());
 	    i = 0;
 	    switch(op)
@@ -3454,7 +3454,7 @@ post2nfa(int *postfix, int *end, int nfa_calc_size)
 	    s = alloc_state(NFA_SPLIT, e.start, NULL);
 	    if (s == NULL)
 		goto theend;
-	    PUSH(frag(s, append(e.out, list1(&s->out1))));
+	    PUSH(frag(s, append(list1(&s->out1), e.out)));
 	    break;
 
 	case NFA_QUEST_NONGREEDY:
@@ -3468,7 +3468,7 @@ post2nfa(int *postfix, int *end, int nfa_calc_size)
 	    s = alloc_state(NFA_SPLIT, NULL, e.start);
 	    if (s == NULL)
 		goto theend;
-	    PUSH(frag(s, append(e.out, list1(&s->out))));
+	    PUSH(frag(s, append(list1(&s->out), e.out)));
 	    break;
 
 	case NFA_END_COLL:
@@ -3554,7 +3554,7 @@ post2nfa(int *postfix, int *end, int nfa_calc_size)
 		if (e1.out == NULL)
 		    e1 = e;
 		patch(e.out, s1);
-		append(e1.out, list1(&s->out1));
+		e1.out = append(list1(&s->out1), e1.out);
 		s1 = s;
 	    }
 	    PUSH(frag(s, e1.out));
@@ -5640,12 +5640,8 @@ find_match_text(colnr_T *startcol, int regstart, char_u *match_text)
     for (;;)
     {
 	match = TRUE;
-	// skip regstart
-	len2 = MB_CHAR2LEN(regstart);
-	if (enc_utf8 && len2 > 1 && MB_CHAR2LEN(PTR2CHAR(rex.line + col)) != len2)
-	    // because of case-folding of the previously matched text, we may need
-	    // to skip fewer bytes than mb_char2len(regstart)
-	    len2 = mb_char2len(utf_fold(regstart));
+	// Skip the input character: case-folding can change its byte length.
+	len2 = MB_CPTR2LEN(rex.line + col);
 	for (len1 = 0; match_text[len1] != NUL; len1 += MB_CHAR2LEN(c1))
 	{
 	    c1 = PTR2CHAR(match_text + len1);
@@ -5681,7 +5677,7 @@ find_match_text(colnr_T *startcol, int regstart, char_u *match_text)
 	}
 
 	// Try finding regstart after the current match.
-	col += MB_CHAR2LEN(regstart); // skip regstart
+	col += MB_CPTR2LEN(rex.line + col); // skip the input character
 	if (skip_to_start(regstart, &col) == FAIL)
 	    break;
     }
@@ -6562,13 +6558,13 @@ nfa_regmatch(
 		break;
 
 	    case NFA_KWORD:	//  \k
-		result = vim_iswordp_buf(rex.input, rex.reg_buf);
+		result = vim_iswordc_buf(curc, rex.reg_buf);
 		ADD_STATE_IF_MATCH(t->state);
 		break;
 
 	    case NFA_SKWORD:	//  \K
 		result = !VIM_ISDIGIT(curc)
-				     && vim_iswordp_buf(rex.input, rex.reg_buf);
+				     && vim_iswordc_buf(curc, rex.reg_buf);
 		ADD_STATE_IF_MATCH(t->state);
 		break;
 
@@ -6583,12 +6579,12 @@ nfa_regmatch(
 		break;
 
 	    case NFA_PRINT:	//  \p
-		result = vim_isprintc(PTR2CHAR(rex.input));
+		result = vim_isprintc(curc);
 		ADD_STATE_IF_MATCH(t->state);
 		break;
 
 	    case NFA_SPRINT:	//  \P
-		result = !VIM_ISDIGIT(curc) && vim_isprintc(PTR2CHAR(rex.input));
+		result = !VIM_ISDIGIT(curc) && vim_isprintc(curc);
 		ADD_STATE_IF_MATCH(t->state);
 		break;
 

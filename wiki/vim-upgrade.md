@@ -3,31 +3,34 @@ updated: 2026-12-30
 ---
 # Vim version and upgrading it
 
-`vim/` holds vim **9.2.1135** (upstream tag `v9.2.1135`), with iVim's
-patches on top. Upstream iVim shipped 8.1.2110; the fork moved to 9.2 on
-branch `vim9-rebase`, merged into `ios27-keyboard-fix` (2026-09-28). `src/` and `runtime/` are plain upstream
-except for the patches listed here; upstream dotfiles (`.github` etc.) are
-left out.
+`vim/` holds vim **9.2.1629** plus iVim's patches in 20 files under `src/`;
+everything else in it is unmodified upstream (upstream's dotfiles are left
+out). Upstream iVim shipped 8.1.2110.
 
-## How the upgrade was done (repeat it for the next one)
+## Upgrading
 
-A three-way merge in a scratch git repo, so git finds the iVim hunks:
+    scripts/update-vim.sh          # the newest tag, or give one: v9.2.1700
+    scripts/smoke-test.sh
 
-1. Commit a clean copy of the *old* tag (base), branch off and commit the
-   repo's `vim/` over it (the iVim patch), go back to base and commit the
-   *new* tag over it, then `git cherry-pick` the iVim commit.
-2. Conflicted files: take the new version and re-apply each iVim hunk by
-   hand (`git diff base ivim -- <file>` shows them). Most conflicts were
-   comment-style changes; `os_unix.c` and `channel.c` need real porting.
-3. Regenerate `src/ex_cmdidxs.h` (`vim --clean -X --not-a-term -S
-   create_cmdidxs.vim -c quit` in `src/`) and the help `tags`
-   (`:helptags runtime/doc`; keep upstream's `help-tags` line).
-4. Copy the merged tree into `vim/` (`rsync --delete`).
-5. Sync the Xcode project's source list with `BASIC_SRC` in
-   `src/Makefile` (plus `job.c`, `channel.c`, `gui.c`, libvterm, xdiff). The
-   project lists every file; the pbxproj was edited with a script (new
-   PBXFileReference + PBXBuildFile + group child + Sources entry).
-6. Build, fix, and run the scripted tests ([testing](testing.md)).
+The script does a three-way merge in a scratch repository
+(`build/vim-update/repo`), regenerates `ex_cmdidxs.h` and the Xcode project's
+source list, copies the result to `vim/` and checks that only the patched
+files differ from upstream (`--check` does just that check). On conflicts it
+stops and says what to do; continue with `--continue`.
+
+Then look for what a clean merge hides. In the scratch repository,
+`git diff <old tag> <new tag> -- src`, for:
+
+- new `fork`/`exec`/`waitpid`/`kill`/`exit` calls: need the `ios_term_*`
+  treatment ([ios-system](ios-system.md));
+- new features in `feature.h` that need opting out (as `+socketserver` did);
+- lists of `FEAT_GUI_*` platforms that iOS should be in.
+
+"call to undeclared function" warnings in `build/smoke/build.log` matter: the
+project doesn't treat them as errors ([build](build.md)).
+
+History: 9.2.1135 (2026-09-28), 9.2.1629 (2026-12-30: no conflicts, nothing
+to guard; image support stays off without pixman).
 
 ## The iVim patches in vim's sources
 

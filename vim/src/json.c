@@ -204,11 +204,12 @@ write_string(garray_T *gap, char_u *str)
 		    GA_CONCAT_LITERAL(gap, "\\\\"); break;
 		default:
 		{
-		    size_t  numbuflen;
+		    char_u escaped[] = "\\u0000";
 
-		    numbuflen = vim_snprintf_safelen((char *)numbuf,
-			sizeof(numbuf), "\\u%04lx", (long)c);
-		    ga_concat_len(gap, numbuf, numbuflen);
+		    // Only control characters below 0x20 reach this case.
+		    escaped[4] = '0' + (c >> 4);
+		    escaped[5] = "0123456789abcdef"[c & 0xf];
+		    ga_concat_len(gap, escaped, STRLEN_LITERAL("\\u0000"));
 		}
 	    }
 
@@ -908,6 +909,8 @@ json_decode_string(js_read_T *reader, typval_T *res, int quote)
 				      string_convert(&conv, ga.ga_data, NULL);
 		    vim_free(ga.ga_data);
 		}
+		else
+		    res->vval.v_string = ga.ga_data;
 		convert_setup(&conv, NULL, NULL);
 	    }
 	    else

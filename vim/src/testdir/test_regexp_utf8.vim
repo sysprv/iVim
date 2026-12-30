@@ -645,6 +645,36 @@ func Test_combining_chars_in_collection()
   bw!
 endfunc
 
+func Test_search_literal_casefold_width()
+  CheckFeature multi_byte
+  let save_encoding = &encoding
+  try
+    set encoding=utf-8
+    new
+    for [text, literal, expected] in [
+          \ ['Ka', 'ka', 0], ['ſa', 'sa', 0],
+          \ ['ka', 'Ka', 0], ['sa', 'ſa', 0],
+          \ ['kxka', 'Ka', 2], ['ssa', 'ſa', 1],
+          \ ['KxKa', 'ka', 4], ['ſxſa', 'sa', 3],
+          \ ['KA', 'ka', 0], ['ka', 'ka', 0]]
+      call setline(1, text)
+      for engine in [0, 1, 2]
+        let pattern = '\%#=' .. engine .. literal
+        let context = string([text, literal, engine])
+        call assert_equal(expected, match(text, pattern .. '\c'), context)
+        call cursor(1, 1)
+        call assert_equal([1, expected + 1],
+              \ searchpos(pattern .. '\c', 'Wc'), context)
+        call assert_equal(stridx(text, literal),
+              \ match(text, pattern .. '\C'), context)
+      endfor
+    endfor
+  finally
+    bwipe!
+    let &encoding = save_encoding
+  endtry
+endfunc
+
 func Test_search_multibyte_match_ascii()
   new
   " Match single 'ſ' and 's'
@@ -751,6 +781,99 @@ func Test_recognize_char_class_multibyte_old_engine()
   " The positive classes must not match the multibyte character.
   call assert_equal('12', matchstr('12' .. mb, '\%#=1[0-9]\+'))
   call assert_equal('ab', matchstr('ab' .. mb, '\%#=1[a-zA-Z0-9_]\+'))
+endfunc
+
+func Test_regexp_casefold_match_length()
+  CheckFeature multi_byte
+  let save_encoding = &encoding
+  try
+    set encoding=utf-8
+    new
+    let longs = "\u017f"   " LATIN SMALL LETTER LONG S
+    let kelvin = "\u212a"  " KELVIN SIGN
+    for [text, literal] in [
+          \ [longs .. 'a', 'sa'], [kelvin .. 'a', 'ka'],
+          \ ['s' .. longs, 'ss'], ['k' .. kelvin, 'kk'],
+          \ ['sa', longs .. 'a'], ['ka', kelvin .. 'a'],
+          \ ['Sa', 'sa'], ["\u00e9a", "\u00c9a"]]
+      for engine in [1, 2]
+        let pat = '\%#=' .. engine .. '\c' .. literal
+        let context = string([text, literal, engine])
+        call assert_equal([text, 0, strlen(text)], matchstrpos(text, pat),
+              \ context)
+        call assert_equal('X', substitute(text, pat, 'X', ''), context)
+        call assert_equal('X', substitute(text, pat, 'X', 'g'), context)
+        call setline(1, text)
+        execute 's/' .. pat .. '/X/'
+        call assert_equal('X', getline(1), context)
+      endfor
+    endfor
+
+    " The helper also supplies the byte length consumed by backreferences.
+    for engine in [1, 2]
+      let pat = '\%#=' .. engine .. '\c\([sk]\)\1'
+      for text in ['s' .. longs, 'k' .. kelvin, longs .. 's', kelvin .. 'k']
+        call assert_equal([text, 0, strlen(text)], matchstrpos(text, pat),
+              \ string([text, engine]))
+        call assert_equal('X', substitute(text, pat, 'X', ''),
+              \ string([text, engine]))
+      endfor
+    endfor
+  finally
+    bwipe!
+    let &encoding = save_encoding
+  endtry
+endfunc
+
+" A literal followed by "\%C" must match a character followed by composing
+" characters also with 'ignorecase' or "\c": the comparison of the literal in
+" cstrncmp() must not consume the composing characters that follow it in the
+" text, so that they are left for the "\%C" atom to skip (or for the
+" composing check to reject the match when there is no atom).  The NFA
+" engine already behaves this way.
+func Test_composing_after_literal_ignorecase()
+  CheckFeature multi_byte
+  let save_re = &regexpengine
+  let save_ic = &ignorecase
+  let grave = nr2char(0x300)
+  let acute = nr2char(0x301)
+  let text = 'ca' .. grave .. 't'
+  let text2 = 'ca' .. grave .. acute .. 't'
+  try
+    for engine in [0, 1, 2]
+      for ic in [0, 1]
+        execute 'set regexpengine=' .. engine
+        execute 'set ' .. (ic ? '' : 'no') .. 'ignorecase'
+        let ctx = 'engine=' .. engine .. ' ignorecase=' .. ic
+        " a literal followed by "\%C" matches a base character plus its
+        " composing characters, for every engine and 'ignorecase' value
+        call assert_equal(1, match(text, 'a\%C'), ctx)
+        call assert_equal(1, match(text, '\ca\%C'), ctx)
+        " more than one character before "\%C"
+        call assert_equal(0, match(text, 'ca\%Ct'), ctx)
+        " a collection is compared per character, unaffected
+        call assert_equal(1, match(text, '[a]\%C'), ctx)
+        " "\Z" disables composing character matching, unaffected
+        call assert_equal(1, match(text, 'a\Z'), ctx)
+        " the pattern may include the composing character itself
+        call assert_equal(0, match(text, 'ca' .. grave), ctx)
+        " "\%C" inside a capture group
+        call assert_equal(1, match(text, '\(a\%C\)'), ctx)
+        " a case-folded pattern character matches with 'ignorecase' only
+        call assert_equal(ic ? 1 : -1, match(text, 'A\%C'), ctx)
+        " without "\%C" a literal does not match a character followed by a
+        " composing character
+        call assert_equal(-1, match(text, 'a'), ctx)
+        " text with more than one composing character
+        call assert_equal(1, match(text2, 'a\%C'), ctx)
+        call assert_equal(1, match(text2, 'a' .. grave .. '\%C'), ctx)
+        call assert_equal(0, match(text2, 'ca' .. grave .. acute .. 't'), ctx)
+      endfor
+    endfor
+  finally
+    let &regexpengine = save_re
+    let &ignorecase = save_ic
+  endtry
 endfunc
 
 " vim: shiftwidth=2 sts=2 expandtab

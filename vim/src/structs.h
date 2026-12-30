@@ -142,6 +142,8 @@ typedef struct {
     // only used for cterm.bg_rgb and cterm.fg_rgb: use cterm color
 # define CTERMCOLOR ((guicolor_T)0x1fffffe)
 #endif
+// We have include guard in the file
+#include "image.h"
 #define COLOR_INVALID(x) ((x) == INVALCOLOR || (x) == CTERMCOLOR)
 
 #ifdef FEAT_TERMINAL
@@ -445,6 +447,25 @@ typedef struct {
 
 typedef struct u_entry u_entry_T;
 typedef struct u_header u_header_T;
+
+#ifdef FEAT_PROP_POPUP
+// Which line around an undo block a cleared continuation flag was on.
+# define UNDOPROP_NONE	0
+# define UNDOPROP_ABOVE	1
+# define UNDOPROP_BELOW	2
+
+// A continuation flag cleared on a line around an undo block, given back when
+// the block is undone or redone the other way.
+typedef struct
+{
+    int		up_which;	// UNDOPROP_ABOVE or UNDOPROP_BELOW
+    int		up_type;	// tp_type of the property
+    int		up_id;		// tp_id of the property
+    colnr_T	up_col;		// tp_col of the property
+    int		up_flag;	// TP_FLAG_CONT_NEXT or TP_FLAG_CONT_PREV
+} undoprop_T;
+#endif
+
 struct u_entry
 {
     u_entry_T	*ue_next;	// pointer to next entry in list
@@ -453,6 +474,9 @@ struct u_entry
     linenr_T	ue_lcount;	// linecount when u_save called
     undoline_T	*ue_array;	// array of lines in undo block
     long	ue_size;	// number of lines in ue_array
+#ifdef FEAT_PROP_POPUP
+    garray_T	ue_props;	// undoprop_T: flags cleared around the block
+#endif
 #ifdef U_DEBUG
     int		ue_magic;	// magic number to check allocation
 #endif
@@ -1616,8 +1640,8 @@ typedef enum
 // A type specification.
 struct type_S {
     vartype_T	    tt_type;
-    int8_T	    tt_argcount;    // for func, incl. vararg, -1 for unknown
-    int8_T	    tt_min_argcount; // number of non-optional arguments
+    int	    tt_argcount;    // for func, incl. vararg, -1 for unknown
+    int	    tt_min_argcount; // number of non-optional arguments
     short_u	    tt_flags;	    // TTFLAG_ values
     type_T	    *tt_member;	    // for list, dict, func return type
     class_T	    *tt_class;	    // for class and object
@@ -1692,7 +1716,6 @@ struct itf2class_S {
 #define CLASS_EXTENDED	    0x2	    // another class extends this one
 #define CLASS_ABSTRACT	    0x4	    // abstract class
 #define CLASS_ENUM	    0x8	    // enum
-#define CLASS_DRYRUN	    0x10    // defined by ":source ++dryrun"
 
 // "class_T": used for v_class of typval of VAR_CLASS
 // Also used for an interface (class_flags has CLASS_INTERFACE).
@@ -1762,6 +1785,7 @@ struct typealias_S
     int	    ta_refcount;
     type_T  *ta_type;
     char_u  *ta_name;
+    int	    ta_depth;	    // number of levels of "ta_type"
 };
 
 /*
@@ -1940,6 +1964,7 @@ struct tuplevar_S
     tuple_T	*tv_used_prev;	// previous tuple in used tuples list
     int		tv_refcount;	// reference count
     int		tv_copyID;	// ID used by deepcopy()
+    int		tv_for_count;	// number of ":for" loops using the tuple
     char	tv_lock;	// zero, VAR_LOCKED, VAR_FIXED
 };
 
@@ -2099,22 +2124,22 @@ struct ufunc_S
 // flags used in uf_flags
 # define FC_ABORT    0x01	// abort function on error
 # define FC_RANGE    0x02	// function accepts range
-# define FC_DICT	    0x04	// Dict function, uses "self"
+# define FC_DICT     0x04	// Dict function, uses "self"
 # define FC_CLOSURE  0x08	// closure, uses outer scope variables
 # define FC_DELETED  0x10	// :delfunction used while uf_refcount > 0
 # define FC_REMOVED  0x20	// function redefined while uf_refcount > 0
 # define FC_SANDBOX  0x40	// function defined in the sandbox
-# define FC_DEAD	    0x80	// function kept only for reference to dfunc
+# define FC_DEAD     0x80	// function kept only for reference to dfunc
 # define FC_EXPORT   0x100	// "export def Func()"
 # define FC_NOARGS   0x200	// no a: variables in lambda
-# define FC_VIM9	    0x400	// defined in Vim9 script file
+# define FC_VIM9     0x400	// defined in Vim9 script file
 # define FC_CFUNC    0x800	// defined as Lua C func
-# define FC_COPY	    0x1000	// copy of another function by
+# define FC_COPY     0x1000	// copy of another function by
 				// copy_lambda_to_global_func()
 # define FC_LAMBDA   0x2000	// one line "return {expr}"
 
 # define FC_OBJECT   0x4000	// object method
-# define FC_NEW	    0x8000	// constructor
+# define FC_NEW	     0x8000	// constructor
 # define FC_ABSTRACT 0x10000	// abstract method
 # define FC_GENERIC  0x20000	// generic function
 
@@ -4262,65 +4287,6 @@ struct window_S
     int		w_popup_mask_height; // height of w_popup_mask_cells
     int		w_popup_mask_width;  // width of w_popup_mask_cells
 
-# ifdef FEAT_IMAGE
-    char_u	*w_popup_image_data;	// RGB pixels (w*h*3) or RGBA (w*h*4)
-    int		w_popup_image_w;	// source pixel width
-    int		w_popup_image_h;	// source pixel height
-    int		w_popup_image_alpha;	// TRUE when data is RGBA, not RGB
-    // Last screen rectangle (in cells) where the image was emitted.  Used
-    // to invalidate ScreenLines under the previous image when the popup
-    // moves or the clip changes; otherwise screen_fill() skips the paint
-    // for cells whose desired space+attr already matches what was drawn
-    // before (e.g. body -> top padding both write ' '+popup_attr), leaving
-    // image pixels stranded in the terminal (sixel/kitty) or on gui.surface
-    // (GDI/Cairo).  cells_h == 0 means "no previous emit".
-    int		w_popup_image_emit_row;
-    int		w_popup_image_emit_col;
-    int		w_popup_image_emit_cells_w;
-    int		w_popup_image_emit_cells_h;
-    // TRUE when the pixel buffer was replaced after the last emit.  For
-    // RGBA images the backends that composite onto the previous emit
-    // instead of replacing it (sixel P2=1 transparency, cairo OPERATOR_OVER)
-    // must repaint the cells underneath first, or the old frame stays
-    // visible under the new frame's transparent pixels.
-    bool	w_popup_image_px_dirty;
-#  ifdef FEAT_IMAGE_SIXEL
-    char_u	*w_popup_image_seq;	// cached sixel DCS sequence
-    int		w_popup_image_seq_w;	// pixel width of cached seq
-    int		w_popup_image_seq_h;	// pixel height used for cached seq;
-					// -1 means cache is invalid
-    int		w_popup_image_seq_crop_x; // pixel offset (left) into source
-    int		w_popup_image_seq_crop_y; // pixel offset (top) into source
-    int		w_popup_image_seq_cells_w; // cell width  spanning seq pixels
-    int		w_popup_image_seq_cells_h; // cell height spanning seq pixels
-#  endif
-#  ifdef FEAT_IMAGE_KITTY
-    bool	w_popup_image_transmit;	    // If image has been transmitted to
-					    // terminal
-    int		w_popup_image_placements;   // kitty placements on screen
-#  endif
-#  ifdef FEAT_IMAGE_GDI
-    // Pre-built Windows GUI image cache.  The bitmap is a 32-bit top-down
-    // DIB section, the DC keeps it selected for fast BitBlt, and the bits
-    // pointer is updated in place on same-size frame swaps.  Stored as
-    // void* so structs.h does not have to pull in <windows.h>.
-    void	*w_popup_image_hbitmap;
-    void	*w_popup_image_hdc;
-    void	*w_popup_image_bits;
-#  endif
-#  ifdef FEAT_IMAGE_CAIRO
-    // Pre-built Cairo GUI image cache.  Holds a cairo_image_surface_t*
-    // with the popup's pixel data converted to ARGB32 / RGB24 (BGRA byte
-    // order expected by cairo on little-endian).  Composited onto
-    // gui.surface by gui_mch_draw_popup_image().  Stored as void* so
-    // structs.h does not have to pull in <cairo.h>.
-    void	*w_popup_image_surface;
-#  endif
-#  ifdef FEAT_IMAGE_GDK
-    // Cached GdkTexture for the image.
-    void	*w_popup_image_texture;
-#  endif
-# endif
 # if defined(FEAT_TIMERS)
     timer_T	*w_popup_timer;	    // timer for closing popup window
 # endif
@@ -4331,6 +4297,10 @@ struct window_S
 				    // w_wcol
 # define WFLAG_WROW_OFF_ADDED	2   // popup border and padding were added to
 				    // w_wrow
+
+# ifdef FEAT_IMAGE
+    image_placement_T *w_popup_imagep;
+# endif
 #endif
 
     /*
@@ -5325,10 +5295,12 @@ typedef struct {
 #define WHERE_INIT {NULL, 0, WT_UNKNOWN}
 
 // Struct passed to get_v_event() and restore_v_event().
-typedef struct {
-    int		sve_did_save;
-    hashtab_T	sve_hashtab;
-} save_v_event_T;
+typedef struct save_v_event_S save_v_event_T;
+struct save_v_event_S {
+    int		    sve_did_save;
+    hashtab_T	    sve_hashtab;
+    save_v_event_T  *sve_next;	    // next saved v:event, for GC
+};
 
 // Enum used by filter(), map(), mapnew() and foreach()
 typedef enum {
@@ -5503,28 +5475,6 @@ struct cellsize {
     int cs_xpixel;
     int cs_ypixel;
 };
-#endif
-
-#if defined(FEAT_IMAGE)
-// RGB(A) image input shared by all popup image backends.
-// "data" points to width*height*3 bytes of tightly packed R,G,B triples
-// when has_alpha is FALSE, or width*height*4 R,G,B,A quadruples otherwise.
-// Backends that cannot represent partial alpha (e.g. sixel) flatten the
-// alpha channel onto the terminal background before encoding.
-typedef struct {
-    char_u  *data;
-    int	     width;
-    int	     height;
-    int	     has_alpha;
-} image_rgb_T;
-
-// Terminal-side image backend selected at runtime by popup_image_backend().
-// IMAGE_BACKEND_SIXEL emits DEC sixel DCS sequences via sixel_encode();
-// IMAGE_BACKEND_KITTY emits kitty graphics protocol APC sequences via
-// kitty_encode().  GUI builds use a separate FEAT_IMAGE_GDI path and never
-// consult this enum.
-# define IMAGE_BACKEND_SIXEL  0
-# define IMAGE_BACKEND_KITTY  1
 #endif
 
 #ifdef FEAT_WAYLAND

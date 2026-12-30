@@ -135,6 +135,7 @@ NEW_TESTS = \
 	test_erasebackword \
 	test_escaped_glob \
 	test_eval_stuff \
+	test_ex_delete \
 	test_ex_equal \
 	test_ex_mode \
 	test_ex_undo \
@@ -190,6 +191,7 @@ NEW_TESTS = \
 	test_highlight \
 	test_history \
 	test_hlsearch \
+	test_image \
 	test_iminsert \
 	test_increment \
 	test_increment_dbcs \
@@ -245,21 +247,26 @@ NEW_TESTS = \
 	test_perl \
 	test_plugin_ccomplete \
 	test_plugin_comment \
+	test_plugin_csscomplete \
 	test_plugin_glvs \
+	test_plugin_gnat \
 	test_plugin_helpcurwin \
 	test_plugin_helptoc \
 	test_plugin_man \
 	test_plugin_matchit \
 	test_plugin_matchparen \
 	test_plugin_netrw \
+	test_plugin_open \
+	test_plugin_osc52 \
 	test_plugin_phpcomplete \
 	test_plugin_python3complete \
-	test_plugin_osc52 \
+	test_plugin_rubycomplete \
 	test_plugin_tar \
 	test_plugin_termdebug \
 	test_plugin_tohtml \
 	test_plugin_tutor \
 	test_plugin_vimball \
+	test_plugin_vimgoto \
 	test_plugin_zip \
 	test_plus_arg_edit \
 	test_popup \
@@ -433,6 +440,7 @@ NEW_TESTS_RES = \
 	test_erasebackword.res \
 	test_escaped_glob.res \
 	test_eval_stuff.res \
+	test_ex_delete.res \
 	test_excmd.res \
 	test_exec_while_if.res \
 	test_execute_func.res \
@@ -475,6 +483,7 @@ NEW_TESTS_RES = \
 	test_highlight.res \
 	test_history.res \
 	test_hlsearch.res \
+	test_image.res \
 	test_iminsert.res \
 	test_increment.res \
 	test_increment_dbcs.res \
@@ -527,21 +536,26 @@ NEW_TESTS_RES = \
 	test_perl.res \
 	test_plugin_ccomplete.res \
 	test_plugin_comment.res \
+	test_plugin_csscomplete.res \
 	test_plugin_glvs.res \
+	test_plugin_gnat.res \
 	test_plugin_helpcurwin.res \
 	test_plugin_helptoc.res \
 	test_plugin_man.res \
 	test_plugin_matchit.res \
 	test_plugin_matchparen.res \
 	test_plugin_netrw.res \
+	test_plugin_open.res \
+	test_plugin_osc52.res \
 	test_plugin_phpcomplete.res \
 	test_plugin_python3complete.res \
-	test_plugin_osc52.res \
+	test_plugin_rubycomplete.res \
 	test_plugin_tar.res \
 	test_plugin_termdebug.res \
 	test_plugin_tohtml.res \
 	test_plugin_tutor.res \
 	test_plugin_vimball.res \
+	test_plugin_vimgoto.res \
 	test_plugin_zip.res \
 	test_plus_arg_edit.res \
 	test_popup.res \

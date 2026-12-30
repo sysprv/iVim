@@ -181,6 +181,22 @@ def Test_add_list()
       l->add(123)
   END
   v9.CheckSourceScriptFailure(lines, 'E1012: Type mismatch; expected string but got number', 3)
+
+  # Adding an item of another type to a List literal changes its type.
+  # Without that the String would be used as a List (only detected with
+  # ASan).
+  lines =<< trim END
+    var X = add([[1]], 's')
+    assert_equal('list<any>', typename(X))
+    var n: list<number> = X[1]
+  END
+  v9.CheckDefExecAndScriptFailure(lines, 'E1012: Type mismatch; expected list<number> but got string', 3)
+  lines =<< trim END
+    var X = add([1], 2)
+    var n: number = X[1]
+    assert_equal(2, n)
+  END
+  v9.CheckDefAndScriptSuccess(lines)
 enddef
 
 def Test_add_const()
@@ -1012,8 +1028,30 @@ def Test_digraph_set()
 enddef
 
 def Test_digraph_setlist()
-  v9.CheckSourceDefAndScriptFailure(['digraph_setlist("a")'], ['E1013: Argument 1: type mismatch, expected list<string> but got string', 'E1216: digraph_setlist() argument must be a list of lists with two items'])
-  v9.CheckSourceDefAndScriptFailure(['digraph_setlist({})'], ['E1013: Argument 1: type mismatch, expected list<string> but got dict<any>', 'E1216: digraph_setlist() argument must be a list of lists with two items'])
+  v9.CheckSourceDefAndScriptFailure(['digraph_setlist("a")'], ['E1013: Argument 1: type mismatch, expected list<list<any>> but got string', 'E1216: digraph_setlist() argument must be a list of lists with two items'])
+  v9.CheckSourceDefAndScriptFailure(['digraph_setlist({})'], ['E1013: Argument 1: type mismatch, expected list<list<any>> but got dict<any>', 'E1216: digraph_setlist() argument must be a list of lists with two items'])
+  v9.CheckSourceDefAndScriptFailure(['digraph_setlist(["aa", "あ"])'], ['E1013: Argument 1: type mismatch, expected list<list<any>> but got list<string>', 'E1216: digraph_setlist() argument must be a list of lists with two items'])
+
+  # Test for using the digraph_setlist() and digraph_getlist() functions in a
+  # compiled function and at script level.
+  var lines =<< trim END
+    digraph_setlist([['aa', 'あ'], ['ii', 'い']])
+    assert_equal([['aa', 'あ'], ['ii', 'い']], digraph_getlist())
+  END
+  v9.CheckSourceDefAndScriptSuccess(lines)
+
+  # A list<list<any>> value and a list with mixed item types are accepted
+  lines =<< trim END
+    var l: list<list<any>> = [['uu', 'う']]
+    digraph_setlist(l)
+    assert_equal('う', digraph_get('uu'))
+    var m: list<any> = [['ee', 'え']]
+    digraph_setlist(m)
+    assert_equal('え', digraph_get('ee'))
+    digraph_setlist([['ab', 1]])
+    assert_equal('1', digraph_get('ab'))
+  END
+  v9.CheckSourceDefAndScriptSuccess(lines)
 enddef
 
 def Test_echoraw()
@@ -1246,6 +1284,24 @@ def Test_extend_dict_item_type()
        extend(d, {b: 0})
   END
   v9.CheckSourceDefAndScriptFailure(lines, 'E1013: Argument 2: type mismatch, expected dict<bool> but got dict<number>', 2)
+enddef
+
+" A type error in extend() is given before the Dict is changed
+def Test_extend_dict_type_error_unchanged()
+  var lines =<< trim END
+    var d: dict<number> = {a: 1}
+    var src: dict<any> = {}
+    for i in range(30)
+      src['k' .. i] = i
+    endfor
+    src.k15 = 'bad'
+    try
+      extend(d, src)
+    catch /E1013:/
+    endtry
+    assert_equal({a: 1}, d)
+  END
+  v9.CheckSourceDefAndScriptSuccess(lines)
 enddef
 
 func g:ExtendList(l)
@@ -1721,6 +1777,7 @@ def Test_fullcommand()
 
   assert_equal('dlist', fullcommand('dl'))
   assert_equal('', fullcommand('dp'))
+  assert_equal('', fullcommand('d#'))
   assert_equal('delete', fullcommand('del'))
   assert_equal('', fullcommand('dell'))
   assert_equal('', fullcommand('delp'))
@@ -2809,6 +2866,31 @@ def Test_map_failure()
   v9.CheckSourceDefExecAndScriptFailure(lines, 'E1012: Type mismatch; expected number but got bool')
 enddef
 
+" An error in a :def function or lambda used with ":silent! map()" should set
+" v:errmsg to that error, not to E1099.
+def Test_map_silent_errmsg()
+  var lines =<< trim END
+    vim9script
+    def Second(key: number, val: list<number>): number
+      return val[1]
+    enddef
+
+    b:la = [[1, 2], [3], [4, 5]]
+    v:errmsg = ''
+    silent! map(b:la, Second)
+    assert_equal([2, [3], [4, 5]], b:la)
+    assert_equal('E684: List index out of range: 1', v:errmsg)
+
+    b:la = [[1, 2], [3], [4, 5]]
+    v:errmsg = ''
+    silent! map(b:la, (_, v) => v[1])
+    assert_equal([2, [3], [4, 5]], b:la)
+    assert_equal('E684: List index out of range: 1', v:errmsg)
+    unlet b:la
+  END
+  v9.CheckSourceSuccess(lines)
+enddef
+
 def Test_map_const()
   var lines =<< trim END
       const l = [1, 2, 3]
@@ -2882,6 +2964,44 @@ def Test_map_item_type()
     echo map(d, (_, v) => [])
   END
   v9.CheckSourceDefAndScriptFailure(lines, ['E1013: Argument 2: type mismatch, expected func(?string, ?number): number but got func(any, any): list<any>', 'E1012: Type mismatch; expected number but got list<any>'], 2)
+enddef
+
+" A typed dict changed in a legacy function keeps its item type.
+" Without the check compiled code crashes, only detected with ASAN.
+def Test_typed_dict_changed_in_legacy()
+  var lines =<< trim END
+    vim9script
+    var td: dict<number> = {a: 1}
+    g:td = td
+    legacy func g:LegacyLet()
+      let g:td.a = 'str'
+    endfunc
+    legacy func g:LegacyNewKey()
+      let g:td['b'] = 'str'
+    endfunc
+    legacy func g:LegacyMap()
+      call map(g:td, {k, v -> 'str'})
+    endfunc
+    assert_fails('g:LegacyLet()', 'E1012: Type mismatch; expected number but got string')
+    assert_fails('g:LegacyNewKey()', 'E1012: Type mismatch; expected number but got string')
+    assert_fails('g:LegacyMap()', 'E1012: Type mismatch; expected number but got string')
+    assert_equal({a: 1}, td)
+
+    # a value of the right type is fine
+    legacy func g:LegacyOk()
+      let g:td.a = 5
+      call map(g:td, {k, v -> v + 1})
+    endfunc
+    g:LegacyOk()
+    assert_equal({a: 6}, td)
+
+    def UseIt(): number
+      return td.a + 1
+    enddef
+    assert_equal(7, UseIt())
+    unlet g:td
+  END
+  v9.CheckScriptSuccess(lines)
 enddef
 
 def Test_maparg()
@@ -3752,6 +3872,12 @@ def Test_remove_return_type()
 
   var ll: list<number> = remove(range(3), 0, 1)
   ll->assert_equal([0, 1])
+
+  var n: number = remove(0z0102, 0)
+  n->assert_equal(1)
+
+  var bl: blob = remove(0z0102.03, 0, 1)
+  bl->assert_equal(0z0102)
 enddef
 
 def Test_rename()
@@ -3766,6 +3892,9 @@ def Test_repeat()
   var lines =<< trim END
       assert_equal('aaa', repeat('a', 3))
       assert_equal('111', repeat(1, 3))
+      assert_equal([], repeat([], 3))
+      assert_equal('', repeat('', 3))
+      assert_equal('', repeat('ab', 0))
       assert_equal([1, 1, 1], repeat([1], 3))
       assert_equal(0z000102000102000102, repeat(0z000102, 3))
       assert_equal(0z000000, repeat(0z00, 3))

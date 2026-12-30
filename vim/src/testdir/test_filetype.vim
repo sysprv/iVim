@@ -119,6 +119,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     arch: ['.arch-inventory', '=tagging-method'],
     arduino: ['file.ino', 'file.pde'],
     art: ['file.art'],
+    ascendc: ['file.asc'],
     asciidoc: ['file.asciidoc', 'file.adoc'],
     asm: ['file.s', 'file.S', 'file.a', 'file.A'],
     asn: ['file.asn', 'file.asn1'],
@@ -136,6 +137,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     b: ['file.mch', 'file.ref', 'file.imp'],
     basic: ['file.bas', 'file.bi', 'file.bm'],
     bass: ['file.bass'],
+    bats: ['file.bats'],
     bazelrc: ['.bazelrc', 'user.bazelrc', 'file.bazelrc', '/tools/bazel.rc', 'any/tools/bazel.rc'],
     bc: ['file.bc'],
     bdf: ['file.bdf'],
@@ -411,6 +413,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     inko: ['file.inko'],
     ipfilter: ['ipf.conf', 'ipf6.conf', 'ipf.rules'],
     ipkg: ['file.ipkg'],
+    ispc: ['file.ispc', 'file.isph'],
     iss: ['file.iss'],
     ist: ['file.ist', 'file.mst'],
     j: ['file.ijs'],
@@ -431,9 +434,9 @@ def s:GetFilenameChecks(): dict<list<string>>
     jq: ['file.jq'],
     json: ['file.json', 'file.jsonp', 'file.json-patch', 'file.geojson', 'file.webmanifest', 'Pipfile.lock', 'file.ipynb', 'file.jupyterlab-settings', 'file.cps',
     '.prettierrc', '.firebaserc', '.stylelintrc', '.lintstagedrc', 'file.slnf', 'file.sublime-project', 'file.sublime-settings', 'file.sublime-workspace',
-    'file.bd', 'file.bda', 'file.xci', 'flake.lock', 'pack.mcmeta', 'deno.lock', '.swcrc', 'composer.lock', 'symfony.lock'],
+    'file.bd', 'file.bda', 'file.xci', 'flake.lock', 'pack.mcmeta', 'deno.lock', '.swcrc', 'composer.lock', 'symfony.lock', 'file.sarif'],
     json5: ['file.json5'],
-    jsonc: ['file.jsonc', '.babelrc', '.eslintrc', '.jsfmtrc', '.jshintrc', '.jscsrc', '.vsconfig', '.hintrc', '.swrc', 'jsconfig.json', 'osquery.conf', 'tsconfig.json', 'tsconfig.test.json', 'tsconfig-test.json', '.luaurc', 'bun.lock', expand("$HOME/.config/VSCodium/User/settings.json"), '/home/user/.config/waybar/config' ],
+    jsonc: ['file.jsonc', '.babelrc', '.eslintrc', 'file.hujson', '.jsfmtrc', '.jshintrc', '.jscsrc', '.vsconfig', '.hintrc', '.swrc', 'jsconfig.json', 'osquery.conf', 'tsconfig.json', 'tsconfig.test.json', 'tsconfig-test.json', '.luaurc', 'bun.lock', expand("$HOME/.config/VSCodium/User/settings.json"), '/home/user/.config/waybar/config' ],
     jsonl: ['file.jsonl'],
     jsonld: ['file.jsonld'],
     jsonnet: ['file.jsonnet', 'file.libsonnet'],
@@ -558,7 +561,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     mmp: ['file.mmp'],
     modconf: ['/etc/modules.conf', '/etc/modules', '/etc/conf.modules', '/etc/modprobe.file', 'any/etc/conf.modules', 'any/etc/modprobe.file', 'any/etc/modules', 'any/etc/modules.conf'],
     modula3: ['file.m3', 'file.mg', 'file.i3', 'file.ig', 'file.lm3'],
-    mojo: ['file.mojo', 'file.🔥'],
+    mojo: ['file.mojo'],
     monk: ['file.isc', 'file.monk', 'file.ssc', 'file.tsc'],
     moo: ['file.moo'],
     moonscript: ['file.moon'],
@@ -602,6 +605,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     nim: ['file.nim', 'file.nims', 'file.nimble'],
     ninja: ['file.ninja'],
     nix: ['file.nix'],
+    nlp: ['file.nlp'],
     norg: ['file.norg'],
     nq: ['file.nq'],
     nqc: ['file.nqc'],
@@ -682,7 +686,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     pymanifest: ['MANIFEST.in'],
     pyret: ['file.arr'],
     pyrex: ['file.pyx', 'file.pxd', 'file.pxi', 'file.pyx+'],
-    python: ['file.py', 'file.pyw', '.pythonstartup', '.pythonrc', '.python_history', '.jline-jython.history', 'file.ptl', 'file.pyi', 'SConstruct', 'file.ipy'],
+    python: ['file.py', 'file.pyw', '.pythonstartup', '.pythonrc', '.python_history', '.jline-jython.history', 'file.ptl', 'file.pyi', 'SConstruct', 'file.ipy', 'file.FCMacro'],
     ql: ['file.ql', 'file.qll'],
     qml: ['file.qml', 'file.qbs'],
     qmldir: ['qmldir'],
@@ -753,7 +757,7 @@ def s:GetFilenameChecks(): dict<list<string>>
     sgf: ['file.sgf'],
     sh: ['.bashrc', '.bash_profile', '.bash-profile', '.bash_logout', '.bash-logout', '.bash_aliases', '.bash-aliases', '.bash_history', '.bash-history',
          '/tmp/bash-fc-3Ozjlw', '/tmp/bash-fc.3Ozjlw', 'PKGBUILD', 'file.bash', '/usr/share/doc/bash-completion/filter.sh',
-         '/etc/udev/cdsymlinks.conf', 'any/etc/udev/cdsymlinks.conf', 'file.bats', '.ash_history', 'any/etc/neofetch/config.conf', '.xprofile',
+         '/etc/udev/cdsymlinks.conf', 'any/etc/udev/cdsymlinks.conf', '.ash_history', 'any/etc/neofetch/config.conf', '.xprofile',
          'user-dirs.defaults', 'user-dirs.dirs', 'makepkg.conf', '.makepkg.conf', 'file.mdd', 'file.cygport', '.envrc', '.envrc.file', 'file.envrc', 'devscripts.conf',
          '.devscripts', 'file.lo', 'file.la', 'file.lai', '/etc/X11/xinit/xinitrc', '/etc/X11/xinit/xserverrc', '~/.xinitrc', '/etc/X11/xinit/xinitrc.d/foobar',
          'any/portage/make.conf', 'any/portage/make.conf/0100_bootstrap_prefix_make.conf'],
@@ -1108,6 +1112,7 @@ def s:GetScriptChecks(): dict<list<list<string>>>
             ['#!/path/ash'],
             ['#!/path/busybox ash'],
             ['#!/path/busybox sh']],
+    bats:   [['#!/path/bats']],
     csh:    [['#!/path/csh']],
     tcsh:   [['#!/path/tcsh']],
     zsh:    [['#!/path/zsh']],
@@ -1187,6 +1192,7 @@ def s:GetScriptEnvChecks(): dict<list<list<string>>>
     python: [['#!/usr/bin/env -S -i VAR=val python -B -u']],
     csh: [['#!/usr/bin/env -S VAR= csh -f']],
     wml: [['#!/usr/bin/env VAR=val --split-string wml']],
+    bats: [['#!/usr/bin/env bats']],
     nix: [['#!/usr/bin/env nix-shell']],
   }
 enddef
@@ -3643,6 +3649,64 @@ func Test_as_file()
   bwipe!
 
   filetype off
+endfunc
+
+" A backtick in the name must not be executed by the Hare module check.
+func Test_haredoc_backtick_dir()
+  CheckUnix
+  filetype on
+
+  call mkdir('Xhare`touch Xharepwned1`', 'pR')
+  call writefile([], 'Xhare`touch Xharepwned1`/README')
+  exe 'split ' .. fnameescape('Xhare`touch Xharepwned1`/README')
+  bwipe!
+  call assert_false(filereadable('Xharepwned1'))
+
+  call mkdir('Xhare2/`touch Xharepwned2`', 'pR')
+  call writefile([], 'Xhare2/README')
+  let g:filetype_haredoc = 2
+  split Xhare2/README
+  bwipe!
+  call assert_false(filereadable('Xharepwned2'))
+  unlet g:filetype_haredoc
+
+  call delete('Xharepwned1')
+  call delete('Xharepwned2')
+  filetype off
+endfunc
+
+func Test_ruby_backtick_dir()
+  CheckUnix
+  filetype plugin on
+
+  call mkdir('Xruby`touch Xrubypwned`', 'pR')
+  call writefile(['puts 1'], 'Xruby`touch Xrubypwned`/foo.rb')
+  exe 'split ' .. fnameescape('Xruby`touch Xrubypwned`/foo.rb')
+  call assert_false(filereadable('Xrubypwned'))
+
+  bwipe!
+  call delete('Xrubypwned')
+  filetype plugin off
+endfunc
+
+func Test_cucumber_backtick_dir()
+  CheckUnix
+  filetype plugin on
+
+  call mkdir('Xcuke`touch Xcukepwned`/features/step_definitions', 'pR')
+  call writefile(['Given(/a cart/) do', 'end'],
+        \ 'Xcuke`touch Xcukepwned`/features/step_definitions/steps.rb')
+  call writefile(['Feature: Shop', '  Scenario: Buy', '    Given a cart'],
+        \ 'Xcuke`touch Xcukepwned`/features/shop.feature')
+  exe 'split ' .. fnameescape('Xcuke`touch Xcukepwned`/features/shop.feature')
+  normal! 3G
+  silent! normal ]d
+  silent! pclose!
+  call assert_false(filereadable('Xcukepwned'))
+
+  bwipe!
+  call delete('Xcukepwned')
+  filetype plugin off
 endfunc
 
 " vim: shiftwidth=2 sts=2 expandtab

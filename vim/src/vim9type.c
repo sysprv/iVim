@@ -54,10 +54,14 @@ copy_type(type_T *type, garray_T *type_gap)
     *copy = *type;
     copy->tt_flags &= ~TTFLAG_STATIC;
 
-    if (type->tt_args != NULL
-	   && func_type_add_arg_types(copy, type->tt_argcount, type_gap) == OK)
+    if (type->tt_args != NULL)
+    {
+	// The copy must not use the argument types of "type".
+	if (func_type_add_arg_types(copy, type->tt_argcount, type_gap) == FAIL)
+	    return type;
 	for (int i = 0; i < type->tt_argcount; ++i)
 	    copy->tt_args[i] = type->tt_args[i];
+    }
 
     return copy;
 }
@@ -75,6 +79,9 @@ copy_type_deep_rec(type_T *type, garray_T *type_gap, garray_T *seen_types)
 	    return ((type_T **)seen_types->ga_data)[i * 2 + 1];
 
     type_T *copy = copy_type(type, type_gap);
+    if (copy == type)
+	// out of memory, "type" must not be changed
+	return type;
     if (ga_grow(seen_types, 1) == FAIL)
 	return copy;
     ((type_T **)seen_types->ga_data)[seen_types->ga_len * 2] = type;
@@ -281,8 +288,12 @@ set_tv_type_tuple(tuple_T *tuple, type_T *type)
 	    // For a variadic tuple, the last type is a List.  So use the
 	    // List member type.
 	    item_type = type->tt_args[type->tt_argcount - 1]->tt_member;
-	else
+	else if (i < type->tt_argcount)
 	    item_type = type->tt_args[i];
+	else
+	    // The tuple has more items than the type, don't read past the end
+	    // of "tt_args".
+	    break;
 
 	set_tv_type(TUPLE_ITEM(tuple, i), item_type);
     }
@@ -321,7 +332,8 @@ tuple_type_add_types(
     // pointer to type_gap.
     if (ga_grow(type_gap, 1) == FAIL)
 	return FAIL;
-    tupletype->tt_args = ALLOC_CLEAR_MULT(type_T *, typecount);
+    tupletype->tt_args = alloc_clear_id(sizeof(type_T *) * typecount,
+							  aid_tuple_type_args);
     if (tupletype->tt_args == NULL)
 	return FAIL;
     ((type_T **)type_gap->ga_data)[type_gap->ga_len] =
@@ -357,7 +369,8 @@ get_list_type(type_T *member_type, garray_T *type_gap)
     // Not a common type, create a new entry.
     type = get_type_ptr(type_gap);
     if (type == NULL)
-	return &t_any;
+	// out of memory: keep at least the kind of container
+	return &t_list_any;
     type->tt_type = VAR_LIST;
     type->tt_member = member_type;
     type->tt_argcount = 0;
@@ -383,13 +396,14 @@ get_tuple_type(garray_T *tuple_types_gap, garray_T *type_gap)
     // Not a common type, create a new entry.
     type = get_type_ptr(type_gap);
     if (type == NULL)
-	return &t_any;
+	// out of memory: keep at least the kind of container
+	return &t_tuple_any;
     type->tt_type = VAR_TUPLE;
     type->tt_member = NULL;
     if (typecount > 0)
     {
 	if (tuple_type_add_types(type, typecount, type_gap) == FAIL)
-	    return NULL;
+	    return &t_tuple_any;
 	mch_memmove(type->tt_args, tuple_types, sizeof(type_T *) * typecount);
     }
     type->tt_argcount = typecount;
@@ -407,7 +421,10 @@ get_dict_type(type_T *member_type, garray_T *type_gap)
     type_T *type;
 
     // recognize commonly used types
-    if (member_type == NULL || member_type->tt_type == VAR_ANY)
+    // A generic type is t_any initially before being set to a concrete type
+    // later.  So don't use the static t_dict_any for a generic type.
+    if (member_type == NULL || (member_type->tt_type == VAR_ANY
+					&& !IS_GENERIC_TYPE(member_type)))
 	return &t_dict_any;
     if (member_type->tt_type == VAR_VOID
 	    || member_type->tt_type == VAR_UNKNOWN)
@@ -422,7 +439,8 @@ get_dict_type(type_T *member_type, garray_T *type_gap)
     // Not a common type, create a new entry.
     type = get_type_ptr(type_gap);
     if (type == NULL)
-	return &t_any;
+	// out of memory: keep at least the kind of container
+	return &t_dict_any;
     type->tt_type = VAR_DICT;
     type->tt_member = member_type;
     type->tt_argcount = 0;
@@ -1049,6 +1067,75 @@ check_typval_arg_type(
 }
 
 /*
+ * Return true if "expected" is list<any> or dict<any> and "actual_tv" is a
+ * list or dict of that kind, which matches whatever its values are.
+ */
+    static bool
+matches_listdict_any(type_T *expected, typval_T *actual_tv)
+{
+    return (expected->tt_type == VAR_LIST || expected->tt_type == VAR_DICT)
+	    && actual_tv->v_type == expected->tt_type
+	    && expected->tt_member != NULL
+	    && (expected->tt_member->tt_type == VAR_ANY
+		|| expected->tt_member->tt_type == VAR_UNKNOWN);
+}
+
+/*
+ * Return TRUE if "actual" is an object type without a class where "expected"
+ * is an object type with a class, possibly as the member type of a List or a
+ * Dict.  The common type of objects of different classes is "object<any>", in
+ * that case each item needs to be checked.
+ */
+    static int
+need_object_items_check(type_T *expected, type_T *actual)
+{
+    if (expected == NULL || actual == NULL)
+	return FALSE;
+    if (expected->tt_type == VAR_OBJECT && actual->tt_type == VAR_OBJECT)
+	return expected->tt_class != NULL && actual->tt_class == NULL;
+    if ((expected->tt_type == VAR_LIST || expected->tt_type == VAR_DICT)
+	    && actual->tt_type == expected->tt_type)
+	return need_object_items_check(expected->tt_member, actual->tt_member);
+    return FALSE;
+}
+
+/*
+ * Check the type of each item in the List or Dict "tv" against the member
+ * type of "expected".
+ */
+    static int
+check_typval_items_type(type_T *expected, typval_T *tv, where_T where)
+{
+    if (tv->v_type == VAR_LIST && tv->vval.v_list != NULL)
+    {
+	listitem_T	*li;
+
+	CHECK_LIST_MATERIALIZE(tv->vval.v_list);
+	FOR_ALL_LIST_ITEMS(tv->vval.v_list, li)
+	    if (check_typval_type(expected->tt_member, &li->li_tv, where)
+								      == FAIL)
+		return FAIL;
+    }
+    else if (tv->v_type == VAR_DICT && tv->vval.v_dict != NULL)
+    {
+	hashtab_T	*ht = &tv->vval.v_dict->dv_hashtab;
+	hashitem_T	*hi;
+	int		todo = (int)ht->ht_used;
+
+	FOR_ALL_HASHTAB_ITEMS(ht, hi, todo)
+	{
+	    if (HASHITEM_EMPTY(hi))
+		continue;
+	    --todo;
+	    if (check_typval_type(expected->tt_member, &HI2DI(hi)->di_tv,
+								where) == FAIL)
+		return FAIL;
+	}
+    }
+    return OK;
+}
+
+/*
  * Return FAIL if "expected" and "actual" don't match.
  * When "argidx" > 0 it is included in the error message.
  */
@@ -1061,6 +1148,10 @@ check_typval_type(type_T *expected, typval_T *actual_tv, where_T where)
 
     if (expected == NULL)
 	return OK;  // didn't expect anything.
+
+    // No need to go through the values of a possibly big list or dict.
+    if (matches_listdict_any(expected, actual_tv))
+	return OK;
 
     ga_init2(&type_list, sizeof(type_T *), 10);
 
@@ -1090,6 +1181,8 @@ check_typval_type(type_T *expected, typval_T *actual_tv, where_T where)
 	    type_mismatch_where(expected, actual_type, where);
 	    res = FAIL;
 	}
+	else if (res == OK && need_object_items_check(expected, actual_type))
+	    res = check_typval_items_type(expected, actual_tv, where);
     }
     clear_type_list(&type_list);
     return res;
@@ -1167,14 +1260,34 @@ check_tuple_type_maybe(
     type_T	*actual,
     where_T	where)
 {
-    if (expected->tt_argcount == -1 || actual->tt_argcount == -1
-		|| expected->tt_args == NULL || actual->tt_args == NULL)
+    if (expected->tt_argcount == -1 || expected->tt_args == NULL)
+	return OK;
+
+    // When the number of items is not known, a runtime check is needed.
+    if (actual->tt_argcount == -1)
+	return MAYBE;
+
+    if (actual->tt_args == NULL)
 	return OK;
 
     // For a non-variadic tuple, the number of items must match
     if (!(expected->tt_flags & TTFLAG_VARARGS)
 	    && expected->tt_argcount != actual->tt_argcount)
 	return FAIL;
+
+    // For a variadic tuple, a non-variadic tuple must have at least the
+    // items before the variadic type.
+    if ((expected->tt_flags & TTFLAG_VARARGS)
+	    && !(actual->tt_flags & TTFLAG_VARARGS)
+	    && actual->tt_argcount < expected->tt_argcount - 1)
+	return FAIL;
+
+    // The number of items of a variadic tuple is only known at runtime.
+    int ret = OK;
+    if ((actual->tt_flags & TTFLAG_VARARGS)
+	    && (!(expected->tt_flags & TTFLAG_VARARGS)
+		|| actual->tt_argcount < expected->tt_argcount))
+	ret = MAYBE;
 
     // compare the type of each tuple item
     for (int i = 0; i < actual->tt_argcount; ++i)
@@ -1206,13 +1319,19 @@ check_tuple_type_maybe(
 	else
 	    actual_type = actual->tt_args[i];
 
-	// Allow for using "any" type for a tuple item
-	if (actual->tt_args[i] != &t_any && check_type(exp_type, actual_type,
-						FALSE, where) == FAIL)
+	// A tuple item is not converted.  It must be a bool (like a list item).
+	if (exp_type->tt_type == VAR_BOOL && actual_type->tt_type == VAR_NUMBER)
 	    return FAIL;
+
+	// An item with type "any" is checked at runtime
+	int r = check_type_maybe(exp_type, actual_type, FALSE, where);
+	if (r == FAIL)
+	    return FAIL;
+	if (r == MAYBE)
+	    ret = MAYBE;
     }
 
-    return OK;
+    return ret;
 }
 
 /*
@@ -1491,6 +1610,16 @@ check_argument_types(
     return OK;
 }
 
+// Maximum nesting of types, to avoid running out of stack space.  E.g.
+// "list<list<number>>" is nested twice.
+#define MAX_TYPE_DEPTH	1000
+
+// Current number of levels of parse_type() and the deepest level reached while
+// parsing the current type.  The nesting is one less than the number of
+// levels.
+static int	parse_depth = 0;
+static int	parse_max_depth = 0;
+
 /*
  * Skip over type in list<type>, dict<type> or tuple<type>.
  * Returns a pointer to the character after the type.  "syn_error" is set to
@@ -1577,11 +1706,10 @@ skip_func_type(char_u *p, int *syn_error)
 }
 
 /*
- * Skip over a type definition and return a pointer to just after it.
- * When "optional" is TRUE then a leading "?" is accepted.
+ * Inner part of skip_type().
  */
-    char_u *
-skip_type(char_u *start, int optional)
+    static char_u *
+skip_type_inner(char_u *start, int optional)
 {
     char_u	*p = start;
     int		syn_error = FALSE;
@@ -1609,6 +1737,46 @@ skip_type(char_u *start, int optional)
 	    return p;
     }
 
+    return p;
+}
+
+/*
+ * Skip over a type definition and return a pointer to just after it.
+ * When "optional" is TRUE then a leading "?" is accepted.
+ */
+    char_u *
+skip_type(char_u *start, int optional)
+{
+    static int	skip_depth = 0;
+    char_u	*p = start;
+
+    // Too deeply nested: skip to the matching ">" without recursing, an
+    // error is given when parsing the type.
+    if (skip_depth > MAX_TYPE_DEPTH)
+    {
+	int	depth = 0;
+
+	for ( ; *p != NUL; ++p)
+	{
+	    if (*p == '<')
+		++depth;
+	    else if (*p == '>')
+	    {
+		if (depth == 0)
+		    break;
+		if (--depth == 0)
+		    return p + 1;
+	    }
+	    else if (depth == 0 && !ASCII_ISALNUM(*p) && *p != '_'
+								&& *p != '.')
+		break;
+	}
+	return p;
+    }
+
+    ++skip_depth;
+    p = skip_type_inner(start, optional);
+    --skip_depth;
     return p;
 }
 
@@ -1784,6 +1952,9 @@ parse_type_func(
     else
     {
 	type = alloc_func_type(ret_type, argcount, type_gap);
+	// out of memory when a static type is returned, it must not be changed
+	if (type->tt_flags & TTFLAG_STATIC)
+	    return NULL;
 	type->tt_flags = flags;
 	if (argcount > 0)
 	{
@@ -1901,13 +2072,14 @@ parse_type_tuple(
     *arg = p + 1;
 
     ret_type = alloc_tuple_type(typecount, type_gap);
-    ret_type->tt_flags = flags;
-    ret_type->tt_argcount = typecount;
-    if (tuple_type_add_types(ret_type, typecount, type_gap) == FAIL)
+    if (ret_type == &t_any
+	    || tuple_type_add_types(ret_type, typecount, type_gap) == FAIL)
     {
 	ret_type = NULL;
 	goto on_err;
     }
+    ret_type->tt_flags = flags;
+    ret_type->tt_argcount = typecount;
     mch_memmove(ret_type->tt_args, tuple_types_ga.ga_data,
 						sizeof(type_T *) * typecount);
 
@@ -1979,6 +2151,24 @@ parse_type_object(
 }
 
 /*
+ * Return the end of the user defined type name at "arg", where the first name
+ * is "len" bytes.  A ".Name" part is only used after an imported script name.
+ */
+    static char_u *
+user_type_name_end(char_u *arg, size_t len)
+{
+    char_u  *p = arg + len;
+
+    if (*p == '.' && find_imported(arg, len, FALSE) != NULL)
+    {
+	++p;
+	while (ASCII_ISALNUM(*p) || *p == '_')
+	    ++p;
+    }
+    return p;
+}
+
+/*
  * Parse a user defined type at "*arg" and advance over it.
  * It can be a class or an interface or a typealias name, possibly imported.
  * Return NULL if a type is not found.
@@ -1995,10 +2185,23 @@ parse_type_user_defined(
     int		did_emsg_before = did_emsg;
     typval_T	tv;
 
+    // A type variable of a generic function is used before a script item
+    // with the same name, which may be defined after the function.
+    type_T *gen_type = find_generic_type(*arg, len, ufunc, cctx);
+    if (gen_type != NULL)
+    {
+	*arg += len;
+	return gen_type;
+    }
+
     tv.v_type = VAR_UNKNOWN;
     if (eval_variable_import(*arg, &tv) == OK)
     {
-	if (tv.v_type == VAR_CLASS && tv.vval.v_class != NULL)
+	char_u	*name_end = user_type_name_end(*arg, len);
+
+	if (*name_end == '.')
+	    ;	// trailing ".name" after a class or type alias name
+	else if (tv.v_type == VAR_CLASS && tv.vval.v_class != NULL)
 	{
 	    type_T *type = get_type_ptr(type_gap);
 	    if (type != NULL)
@@ -2008,36 +2211,38 @@ parse_type_user_defined(
 		type->tt_type = VAR_OBJECT;
 		type->tt_class = tv.vval.v_class;
 		clear_tv(&tv);
-
-		*arg += len;
-		// Skip over ".ClassName".
-		while (ASCII_ISALNUM(**arg) || **arg == '_' || **arg == '.')
-		    ++*arg;
-
+		*arg = name_end;
 		return type;
 	    }
 	}
 	else if (tv.v_type == VAR_TYPEALIAS)
 	{
 	    // user defined type
-	    type_T *type = copy_type(tv.vval.v_typealias->ta_type, type_gap);
-	    *arg += len;
+	    // The type alias may itself be a nested type, check the resulting
+	    // nesting depth.
+	    int	depth = parse_depth - 1
+				+ MAX(tv.vval.v_typealias->ta_depth, 1);
+	    if (depth - 1 > MAX_TYPE_DEPTH)
+	    {
+		clear_tv(&tv);
+		if (give_error)
+		    emsg(_(e_type_nested_too_deep));
+		return NULL;
+	    }
+	    if (depth > parse_max_depth)
+		parse_max_depth = depth;
+
+	    // A static type is never freed and may be compared by pointer
+	    // (e.g. with t_bool), use it as-is.
+	    type_T *type = tv.vval.v_typealias->ta_type;
+	    if ((type->tt_flags & TTFLAG_STATIC) == 0)
+		type = copy_type(type, type_gap);
+	    *arg = name_end;
 	    clear_tv(&tv);
-	    // Skip over ".TypeName".
-	    while (ASCII_ISALNUM(**arg) || **arg == '_' || **arg == '.')
-		++*arg;
 	    return type;
 	}
 
 	clear_tv(&tv);
-    }
-
-    // Check whether it is a generic type
-    type_T *type = find_generic_type(*arg, len, ufunc, cctx);
-    if (type != NULL)
-    {
-	*arg += len;
-	return type;
     }
 
     if (give_error && (did_emsg == did_emsg_before))
@@ -2054,12 +2259,10 @@ parse_type_user_defined(
 }
 
 /*
- * Parse a type at "arg" and advance over it.
- * When "give_error" is TRUE give error messages, otherwise be quiet.
- * Return NULL for failure.
+ * Inner part of parse_type().
  */
-    type_T *
-parse_type(
+    static type_T *
+parse_type_inner(
     char_u	**arg,
     garray_T	*type_gap,
     ufunc_T	*ufunc,
@@ -2181,6 +2384,46 @@ parse_type(
 }
 
 /*
+ * Parse a type at "arg" and advance over it.
+ * When "give_error" is TRUE give error messages, otherwise be quiet.
+ * Return NULL for failure.
+ */
+    type_T *
+parse_type(
+    char_u	**arg,
+    garray_T	*type_gap,
+    ufunc_T	*ufunc,
+    cctx_T	*cctx,
+    int		give_error)
+{
+    type_T	*type;
+
+    if (parse_depth > MAX_TYPE_DEPTH)
+    {
+	if (give_error)
+	    emsg(_(e_type_nested_too_deep));
+	return NULL;
+    }
+    if (parse_depth == 0)
+	parse_max_depth = 0;
+    ++parse_depth;
+    if (parse_depth > parse_max_depth)
+	parse_max_depth = parse_depth;
+    type = parse_type_inner(arg, type_gap, ufunc, cctx, give_error);
+    --parse_depth;
+    return type;
+}
+
+/*
+ * Return the number of levels of the type last parsed by parse_type().
+ */
+    int
+parse_type_depth(void)
+{
+    return parse_max_depth;
+}
+
+/*
  * Check if "type1" and "type2" are exactly the same.
  * "flags" can have ETYPE_ARG_UNKNOWN, which means that an unknown argument
  * type in "type1" is accepted.
@@ -2218,7 +2461,9 @@ equal_type(type_T *type1, type_T *type2, int flags)
 	case VAR_DICT:
 	    return equal_type(type1->tt_member, type2->tt_member, flags);
 	case VAR_TUPLE:
-	    if (type1->tt_argcount != type2->tt_argcount)
+	    if (type1->tt_argcount != type2->tt_argcount
+		    || (type1->tt_flags & TTFLAG_VARARGS)
+					!= (type2->tt_flags & TTFLAG_VARARGS))
 		return FALSE;
 	    if (type1->tt_argcount < 0
 			   || type1->tt_args == NULL || type2->tt_args == NULL)
@@ -2281,7 +2526,8 @@ common_type_var_func(
 	int i;
 
 	*dest = alloc_func_type(common, argcount, type_gap);
-	if (type1->tt_args != NULL && type2->tt_args != NULL)
+	if (((*dest)->tt_flags & TTFLAG_STATIC) == 0
+		&& type1->tt_args != NULL && type2->tt_args != NULL)
 	{
 	    if (func_type_add_arg_types(*dest, argcount,
 			type_gap) == OK)
@@ -2294,6 +2540,10 @@ common_type_var_func(
 	// Use -1 for "tt_argcount" to indicate an unknown number of
 	// arguments.
 	*dest = alloc_func_type(common, -1, type_gap);
+
+    // out of memory when a static type is returned, it must not be changed
+    if ((*dest)->tt_flags & TTFLAG_STATIC)
+	return;
 
     // Use the minimum of min_argcount.
     (*dest)->tt_min_argcount =
@@ -2457,6 +2707,22 @@ get_decl_type_on_stack(cctx_T *cctx, int offset)
 }
 
 /*
+ * Return TRUE if "type" is "object<any>", possibly as the member type of a
+ * List or a Dict.
+ */
+    static int
+type_has_object_any(type_T *type)
+{
+    if (type == NULL)
+	return FALSE;
+    if (type->tt_type == VAR_OBJECT)
+	return type->tt_class == NULL;
+    if (type->tt_type == VAR_LIST || type->tt_type == VAR_DICT)
+	return type_has_object_any(type->tt_member);
+    return FALSE;
+}
+
+/*
  * Get the member type of a dict or list from the items on the stack of "cctx".
  * The declared type is stored in "decl_type".
  * For a list "skip" is 1, for a dict "skip" is 2, keys are skipped.
@@ -2489,6 +2755,19 @@ get_member_type_from_stack(
 	    return NULL;
 	if (result != &t_any)
 	    common_type(type, result, &result, type_gap);
+    }
+
+    // The common type of objects of different classes is "object<any>",
+    // which would match any object type without checking the items.  Use
+    // "any" so that the items are checked at runtime.
+    if (result != &t_any && type_has_object_any(result))
+    {
+	for (i = 0; i < count; ++i)
+	{
+	    type = (typep -((count - i) * skip) + skip - 1)->type_curr;
+	    if (!equal_type(type, result, 0))
+		return &t_any;
+	}
     }
 
     return result;
@@ -2797,13 +3076,7 @@ f_typename(typval_T *argvars, typval_T *rettv)
     rettv->v_type = VAR_STRING;
     ga_init2(&type_list, sizeof(type_T *), 10);
     if (argvars[0].v_type == VAR_TYPEALIAS)
-    {
 	type = copy_type(argvars[0].vval.v_typealias->ta_type, &type_list);
-	// A type alias for a class has the type set to VAR_OBJECT.  Change it
-	// to VAR_CLASS, so that the name is "typealias<class<xxx>>"
-	if (type->tt_type == VAR_OBJECT)
-	    type->tt_type = VAR_CLASS;
-    }
     else
 	type = typval2type(argvars, get_copyID(), &type_list, TVTT_DO_MEMBER);
     name = type_name(type, &tofree);

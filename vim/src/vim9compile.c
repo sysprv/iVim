@@ -183,7 +183,10 @@ arg_exists(
 									 == OK)
 	{
 	    if (gen_load_outer != NULL)
+	    {
 		++*gen_load_outer;
+		cctx->ctx_outer_used = TRUE;
+	    }
 	    return OK;
 	}
     }
@@ -515,9 +518,11 @@ use_typecheck(type_T *actual, type_T *expected)
 	return TRUE;
     if (actual->tt_type == VAR_OBJECT && expected->tt_type == VAR_OBJECT)
 	return TRUE;
-    if ((actual->tt_type == VAR_LIST
-		|| actual->tt_type == VAR_TUPLE
-		|| actual->tt_type == VAR_DICT)
+    if (actual->tt_type == VAR_TUPLE && expected->tt_type == VAR_TUPLE)
+	// A tuple type doesn't have a member type.  The number of items of
+	// "actual" is not known.
+	return TRUE;
+    if ((actual->tt_type == VAR_LIST || actual->tt_type == VAR_DICT)
 	    && actual->tt_type == expected->tt_type)
 	// This takes care of a nested list or dict.
 	return use_typecheck(actual->tt_member, expected->tt_member);
@@ -625,7 +630,9 @@ set_var_type(lvar_T *lvar, type_T *type_arg, cctx_T *cctx)
 	else
 	{
 	    type = copy_type(type, cctx->ctx_type_list);
-	    type->tt_flags |= TTFLAG_CONST;
+	    // when out of memory the type is not a copy, it must not be changed
+	    if (type != type_arg)
+		type->tt_flags |= TTFLAG_CONST;
 	}
     }
     lvar->lv_type = type;
@@ -812,6 +819,7 @@ find_imported(char_u *name, size_t len, int load)
     if (ret != NULL && load && (ret->imp_flags & IMP_FLAGS_AUTOLOAD))
     {
 	scid_T	actual_sid = 0;
+	scid_T	sid = ret->imp_sid;
 	int	save_emsg_off = emsg_off;
 
 	// "emsg_off" will be set when evaluating an expression silently, but
@@ -821,11 +829,15 @@ find_imported(char_u *name, size_t len, int load)
 
 	// script found before but not loaded yet
 	ret->imp_flags &= ~IMP_FLAGS_AUTOLOAD;
-	(void)do_source(SCRIPT_ITEM(ret->imp_sid)->sn_name, FALSE,
+	(void)do_source(SCRIPT_ITEM(sid)->sn_name, FALSE,
 						       DOSO_NONE, &actual_sid);
+	// The script may have sourced the current script again, which frees
+	// the imports, find the import again.
+	ret = find_imported_in_script(name + off, len - off,
+							  current_sctx.sc_sid);
 	// If the script is a symlink it may be sourced with another name, may
 	// need to adjust the script ID for that.
-	if (actual_sid != 0)
+	if (ret != NULL && actual_sid != 0 && ret->imp_sid == sid)
 	    ret->imp_sid = actual_sid;
 
 	emsg_off = save_emsg_off;
@@ -1118,6 +1130,26 @@ compile_nested_function(exarg_T *eap, cctx_T *cctx, garray_T *lines_to_free)
 	goto theend;
     }
 
+    // A type variable cannot have the name of the function.  The function is
+    // defined with the "<lambda>" name, check it here.
+    if (bracket_start != NULL)
+    {
+	size_t	len = STRLEN(func_name);
+
+	for (char_u *t = bracket_start + 1; *t != '>' && *t != NUL; )
+	{
+	    char_u *te = to_name_end(t, FALSE);
+
+	    if ((size_t)(te - t) == len && STRNCMP(t, func_name, len) == 0)
+	    {
+		semsg(_(e_redefining_script_item_str), func_name);
+		r = FAIL;
+		goto theend;
+	    }
+	    t = te == t ? t + 1 : te;
+	}
+    }
+
     // Make sure "KeyTyped" is not set, it may cause indent to be written.
     int save_KeyTyped = KeyTyped;
     KeyTyped = FALSE;
@@ -1174,6 +1206,7 @@ compile_nested_function(exarg_T *eap, cctx_T *cctx, garray_T *lines_to_free)
 	    func_ptr_unref(ufunc);
 	    goto theend;
 	}
+	lvar->lv_ufunc = ufunc;
 	if (generate_FUNCREF(cctx, ufunc, NULL, FALSE, 0, &funcref_isn_idx) == FAIL)
 	{
 	    func_ptr_unref(ufunc);
@@ -1493,6 +1526,7 @@ valid_dest_reg(int name)
  * For an option "option_scope" is set.
  * For a v:var "vimvaridx" is set.
  * "type" is set to the destination type if known, unchanted otherwise.
+ * When "has_index" is TRUE an item of the variable is assigned to.
  * Return FAIL if an error message was given.
  */
     int
@@ -1500,6 +1534,7 @@ get_var_dest(
 	char_u		*name,
 	assign_dest_T	*dest,
 	cmdidx_T	cmdidx,
+	int		has_index,
 	int		*option_scope,
 	int		*vimvaridx,
 	type_T		**type,
@@ -1600,8 +1635,9 @@ get_var_dest(
 	    semsg(_(e_variable_not_found_str), name);
 	    return FAIL;
 	}
+	// An item of a read-only variable can be changed, as when not compiled.
 	// We use the current value of "sandbox" here, is that OK?
-	if (var_check_ro(di_flags, name, FALSE))
+	if (!has_index && var_check_ro(di_flags, name, FALSE))
 	    return FAIL;
 	*dest = dest_vimvar;
 	vtv = get_vim_var_tv(*vimvaridx);
@@ -1615,6 +1651,46 @@ is_decl_command(cmdidx_T cmdidx)
 {
     return cmdidx == CMD_let || cmdidx == CMD_var
 				 || cmdidx == CMD_final || cmdidx == CMD_const;
+}
+
+/*
+ * Returns TRUE if variable "idx" of enum "cl" cannot be changed: an enum value
+ * (a class variable before the "values" class variable).
+ * The "name" and "ordinal" object variables are checked separately.
+ */
+    static int
+is_enum_readonly_member(class_T *cl, int is_object, int idx)
+{
+    if (is_object)
+	return FALSE;
+
+    for (int i = 0; i < cl->class_class_member_count && i <= idx; ++i)
+	if (STRCMP(cl->class_class_members[i].ocm_name.string, "values") == 0)
+	    return FALSE;
+    return TRUE;
+}
+
+/*
+ * Returns true if class variable "m" with index "idx" of enum "cl" cannot be
+ * changed, also not inside the enum: an enum value or the "values" List.
+ * Also gives an error message.
+ */
+    static bool
+enum_class_var_check_ro(class_T *cl, int idx, ocmember_T *m)
+{
+    if (is_enum_readonly_member(cl, FALSE, idx))
+    {
+	semsg(_(e_enumvalue_str_cannot_be_modified), cl->class_name.string,
+		m->ocm_name.string);
+	return true;
+    }
+    if (STRCMP(m->ocm_name.string, "values") == 0)
+    {
+	emsg_var_cl_define(e_variable_is_not_writable_str, m->ocm_name.string,
+		0, cl);
+	return true;
+    }
+    return false;
 }
 
 /*
@@ -1632,15 +1708,23 @@ lhs_class_member_modifiable(lhs_T *lhs, char_u	*var_start, cctx_T *cctx)
     char_u	*name = var_start + varlen + 1;
     size_t	namelen = lhs->lhs_end - var_start - varlen - 1;
     ocmember_T	*m;
+    int		m_idx;
 
-    m = member_lookup(cl, lhs->lhs_type->tt_type, name, namelen, NULL);
+    m = member_lookup(cl, lhs->lhs_type->tt_type, name, namelen, &m_idx);
     if (m == NULL)
     {
 	member_not_found_msg(cl, lhs->lhs_type->tt_type, name, namelen);
 	return FALSE;
     }
 
-    if (IS_ENUM(cl))
+    if (IS_ENUM(cl) && is_object && m_idx < 2)
+    {
+	semsg(_(m_idx == 0 ? e_enum_str_name_cannot_be_modified
+				: e_enum_str_ordinal_cannot_be_modified),
+							cl->class_name.string);
+	return FALSE;
+    }
+    if (IS_ENUM(cl) && is_enum_readonly_member(cl, is_object, m_idx))
     {
 	semsg(_(e_enumvalue_str_cannot_be_modified), cl->class_name.string,
 		m->ocm_name.string);
@@ -1784,6 +1868,9 @@ compile_lhs_class_variable(
     }
 
     ocmember_T	*m = &defcl->class_class_members[lhs->lhs_classmember_idx];
+    if (IS_ENUM(defcl) && !lhs->lhs_has_index
+	    && enum_class_var_check_ro(defcl, lhs->lhs_classmember_idx, m))
+	return FAIL;
     if (oc_var_check_ro(defcl, m))
 	return FAIL;
 
@@ -1961,6 +2048,7 @@ compile_lhs_var_dest(
     int	    declare_error = FALSE;
 
     if (get_var_dest(lhs->lhs_name, &lhs->lhs_dest, cmdidx,
+				lhs->lhs_has_index,
 				&lhs->lhs_opt_flags, &lhs->lhs_vimvaridx,
 				&lhs->lhs_type, cctx) == FAIL)
 	return FAIL;
@@ -2068,12 +2156,6 @@ compile_lhs_set_oc_member_type(
 
     if (IS_ENUM(cl))
     {
-	if (!inside_class(cctx, cl))
-	{
-	    semsg(_(e_enumvalue_str_cannot_be_modified),
-		    cl->class_name.string, m->ocm_name.string);
-	    return FAIL;
-	}
 	if (lhs->lhs_type->tt_type == VAR_OBJECT &&
 		lhs->lhs_member_idx < 2)
 	{
@@ -2083,6 +2165,12 @@ compile_lhs_set_oc_member_type(
 	    semsg(_(msg), cl->class_name.string);
 	    return FAIL;
 	}
+	// The enum values and the "values" List cannot be changed, also not
+	// inside the enum.  Other variables are checked below like for a
+	// class.
+	if (!is_object
+		&& enum_class_var_check_ro(cl, lhs->lhs_member_idx, m))
+	    return FAIL;
     }
 
     // If it is private member variable, then accessing it outside the
@@ -2330,16 +2418,7 @@ compile_lhs(
     {
 	// set the LHS variable type
 	if (compile_lhs_set_type(cctx, lhs, var_end, is_decl) == FAIL)
-	{
-	    // In a dry run declare the variable anyway, so that using it does
-	    // not add an error.
-	    if (source_dryrun && lhs->lhs_lvar == NULL
-		    && lhs->lhs_dest == dest_local
-		    && cctx->ctx_skip != SKIP_YES)
-		reserve_local(cctx, var_start, lhs->lhs_varlen, ASSIGN_VAR,
-								       &t_any);
 	    return FAIL;
-	}
     }
 
     if (oplen == 3 && !heredoc && !lhs_concatenable(lhs))
@@ -2495,12 +2574,14 @@ compile_assign_index(
 
 /*
  * For a LHS with an index, load the variable to be indexed.
+ * "range" is TRUE for "var[a : b]".
  */
     static int
 compile_load_lhs(
 	lhs_T	*lhs,
 	char_u	*var_start,
 	type_T	*rhs_type,
+	int	range,
 	cctx_T	*cctx)
 {
     if (lhs->lhs_dest == dest_expr)
@@ -2543,13 +2624,21 @@ compile_load_lhs(
 	// type yet, it depends on what member is used.
 	// The top item in the stack is the Dict, followed by the key and then
 	// the type of the value.
+	// For "var[a : b]" the value is a List or Blob, below two indexes.
 	vartype_T vartype = lhs->lhs_type->tt_type;
-	type_T *member_type = lhs->lhs_type->tt_member;
-	if (rhs_type != NULL && member_type != NULL
+	type_T *expected = lhs->lhs_type->tt_member;
+	int offset = -3;
+	if (range)
+	{
+	    expected = vartype == VAR_LIST || vartype == VAR_BLOB
+						       ? lhs->lhs_type : NULL;
+	    offset = -4;
+	}
+	if (rhs_type != NULL && expected != NULL
 		&& vartype != VAR_OBJECT && vartype != VAR_CLASS
 		&& rhs_type != &t_void
-		&& need_type(rhs_type, member_type, 0,
-					    -3, 0, cctx, FALSE, FALSE) == FAIL)
+		&& need_type(rhs_type, expected, 0, offset, 0, cctx, FALSE,
+								FALSE) == FAIL)
 	    return FAIL;
 
 	return OK;
@@ -2602,7 +2691,8 @@ compile_load_lhs_with_index(lhs_T *lhs, char_u *var_start, cctx_T *cctx)
 	else
 	{
 	    // load object variable or argument
-	    if (compile_load_lhs(lhs, var_start, lhs->lhs_type, cctx) == FAIL)
+	    if (compile_load_lhs(lhs, var_start, lhs->lhs_type, FALSE, cctx)
+								       == FAIL)
 		return FAIL;
 	}
 	if (IS_INTERFACE(cl))
@@ -2629,7 +2719,7 @@ compile_load_lhs_with_index(lhs_T *lhs, char_u *var_start, cctx_T *cctx)
 	return generate_CLASSMEMBER(cctx, TRUE, cl, lhs->lhs_member_idx);
     }
 
-    if (compile_load_lhs(lhs, var_start, NULL, cctx) == FAIL)
+    if (compile_load_lhs(lhs, var_start, NULL, FALSE, cctx) == FAIL)
 	return FAIL;
 
     if (lhs->lhs_has_index)
@@ -2740,7 +2830,7 @@ compile_assign_unlet(
     // - index
     // - for [a : b] second index
     // - variable
-    if (compile_load_lhs(lhs, var_start, rhs_type, cctx) == FAIL)
+    if (compile_load_lhs(lhs, var_start, rhs_type, range, cctx) == FAIL)
 	return FAIL;
 
     if (dest_type == VAR_LIST
@@ -2795,7 +2885,7 @@ compile_assign_unlet(
     else
     {
 	if (dest_type == VAR_TUPLE)
-	    emsg(_(e_tuple_is_immutable));
+	    emsg(range ? _(e_cannot_slice_tuple) : _(e_tuple_is_immutable));
 	else
 	    emsg(_(e_indexable_type_required));
 	return FAIL;
@@ -3109,10 +3199,12 @@ compile_assign_list_check_rhs_type(cctx_T *cctx, cac_T *cac)
 
 /*
  * In a list assignment statement, if a constant list was used, check the
- * length.  Returns OK if the length check succeeds.  Returns FAIL otherwise.
+ * length.  "instr_start" is the index of the first instruction of the RHS
+ * expression.  Returns OK if the length check succeeds.  Returns FAIL
+ * otherwise.
  */
     static int
-compile_assign_list_check_length(cctx_T *cctx, cac_T *cac)
+compile_assign_list_check_length(cctx_T *cctx, cac_T *cac, int instr_start)
 {
     int	needed_list_len;
     int	did_check = FALSE;
@@ -3124,16 +3216,38 @@ compile_assign_list_check_length(cctx_T *cctx, cac_T *cac)
     {
 	isn_T	*isn = ((isn_T *)cac->cac_instr->ga_data) +
 						cac->cac_instr->ga_len - 1;
+	int	only_value = TRUE;
+	int	idx;
 
-	if (isn->isn_type == ISN_NEWLIST || isn->isn_type == ISN_NEWTUPLE)
+	// If an instruction jumps past the end, the list is only one branch
+	// of "cond ? a : b" or "a ?? b" and the value may be another list.
+	for (idx = instr_start; idx < cac->cac_instr->ga_len - 1; ++idx)
 	{
+	    isn_T	*jump = ((isn_T *)cac->cac_instr->ga_data) + idx;
+
+	    if (jump->isn_type == ISN_JUMP
+		    && jump->isn_arg.jump.jump_where >= cac->cac_instr->ga_len)
+	    {
+		only_value = FALSE;
+		break;
+	    }
+	}
+
+	if (only_value && (isn->isn_type == ISN_NEWLIST
+					    || isn->isn_type == ISN_NEWTUPLE))
+	{
+	    // a size of -1 is used for null_list and null_tuple, they have no
+	    // items
+	    int	    list_len = isn->isn_arg.number < 0
+					    ? 0 : (int)isn->isn_arg.number;
+
 	    did_check = TRUE;
 	    if (cac->cac_semicolon ?
-			isn->isn_arg.number < needed_list_len
-			: isn->isn_arg.number != needed_list_len)
+			list_len < needed_list_len
+			: list_len != needed_list_len)
 	    {
 		semsg(_(e_expected_nr_items_but_got_nr),
-			needed_list_len, (int)isn->isn_arg.number);
+			needed_list_len, list_len);
 		return FAIL;
 	    }
 	}
@@ -3153,6 +3267,7 @@ compile_assign_list_check_length(cctx_T *cctx, cac_T *cac)
 compile_assign_list_expr(cctx_T *cctx, cac_T *cac)
 {
     char_u *whitep;
+    int	    instr_start;
 
     whitep = cac->cac_op + cac->cac_oplen;
 
@@ -3160,6 +3275,7 @@ compile_assign_list_expr(cctx_T *cctx, cac_T *cac)
 	return NULL;
 
     // compile RHS expression
+    instr_start = cctx->ctx_instr.ga_len;
     if (compile_expr0(&cac->cac_nextc, cctx) == FAIL)
 	return NULL;
 
@@ -3171,7 +3287,7 @@ compile_assign_list_expr(cctx_T *cctx, cac_T *cac)
 	return NULL;
 
     // If a constant list was used we can check the length right here.
-    if (compile_assign_list_check_length(cctx, cac) == FAIL)
+    if (compile_assign_list_check_length(cctx, cac, instr_start) == FAIL)
 	return FAIL;
 
     return cac->cac_nextc;
@@ -3278,11 +3394,13 @@ compile_assign_set_lhs_type_from_rhs(
     type_T *type;
 
     // An empty list or dict has a &t_unknown member, for a variable that
-    // implies &t_any.
+    // implies &t_any.  Similarly for an empty tuple.
     if (rhs_type == &t_list_empty)
 	type = &t_list_any;
     else if (rhs_type == &t_dict_empty)
 	type = &t_dict_any;
+    else if (rhs_type == &t_tuple_empty)
+	type = &t_tuple_any;
     else if (rhs_type == &t_unknown)
 	type = &t_any;
     else
@@ -3320,9 +3438,10 @@ compile_assign_valid_rhs_type(
     }
 
     // If assigning to a list or dict member, use the member type.
-    // Not for "list[:] =".
-    if (lhs->lhs_has_index &&
-	    !has_list_index(cac->cac_var_start + lhs->lhs_varlen, cctx))
+    // Not for "list[:] =", unless the list is an item or a member,
+    // "ll[0][:] =": its type is checked once it has been compiled.
+    if (lhs->lhs_has_index && (lhs->lhs_dest == dest_expr
+	    || !has_list_index(cac->cac_var_start + lhs->lhs_varlen, cctx)))
 	use_type = lhs->lhs_member_type;
 
     if (need_type_where(rhs_type, use_type, 0, -1, where, cctx, FALSE,
@@ -3541,7 +3660,20 @@ compile_assign_compound_op(cctx_T *cctx, cac_T *cac)
 		&& need_type(stacktype, expected, 0, -1, 0, cctx,
 					FALSE, FALSE) == FAIL)
 	    return FAIL;
-	else if (may_generate_2STRING(-1, TOSTRING_NONE, cctx) == FAIL)
+	// The result is a string, a list or dict item of another type, e.g.
+	// a number, cannot hold it.
+	if (lhs->lhs_has_index && expected != NULL
+		&& expected->tt_type != VAR_STRING
+		&& expected->tt_type != VAR_ANY
+		&& expected->tt_type != VAR_UNKNOWN)
+	{
+	    emsg(_(e_can_only_concatenate_to_string));
+	    return FAIL;
+	}
+	// As with "a .. b", convert both operands: when the target type is
+	// any, its current value can be a number.
+	else if (may_generate_2STRING(-2, TOSTRING_NONE, cctx) == FAIL
+		|| may_generate_2STRING(-1, TOSTRING_NONE, cctx) == FAIL)
 	    return FAIL;
     }
     else
@@ -4301,8 +4433,6 @@ compile_def_function_body(
     char_u	*line = NULL;
     char_u	*p;
     int		did_emsg_before = did_emsg;
-    int		failed = FALSE;
-    int		stack_len = 0;
 #ifdef FEAT_PROFILE
     int		prof_lnum = -1;
 #endif
@@ -4315,12 +4445,10 @@ compile_def_function_body(
 	char_u	    *cmd;
 	cmdmod_T    local_cmdmod;
 
-	stack_len = cctx->ctx_type_stack.ga_len;
-
 	// Bail out on the first error to avoid a flood of errors and report
 	// the right line number when inside try/catch.
 	if (did_emsg_before != did_emsg)
-	    goto linefail;
+	    return FAIL;
 
 	if (line != NULL && *line == '|')
 	    // the line continues after a '|'
@@ -4330,10 +4458,10 @@ compile_def_function_body(
 						    || VIM_ISWHITE(line[-1]))))
 	{
 	    semsg(_(e_trailing_characters_str), line);
-	    goto linefail;
+	    return FAIL;
 	}
 	else if (line != NULL && vim9_bad_comment(skipwhite(line)))
-	    goto linefail;
+	    return FAIL;
 	else
 	{
 	    line = next_line_from_context(cctx, FALSE);
@@ -4368,7 +4496,7 @@ compile_def_function_body(
 	{
 	    // "#" starts a comment, but "#{" is an error
 	    if (vim9_bad_comment(ea.cmd))
-		goto linefail;
+		return FAIL;
 	    line = (char_u *)"";
 	    continue;
 	}
@@ -4408,7 +4536,7 @@ compile_def_function_body(
 		    else
 		    {
 			emsg(_(e_using_rcurly_outside_if_block_scope));
-			goto linefail;
+			return FAIL;
 		    }
 		    if (line != NULL)
 			line = skipwhite(ea.cmd + 1);
@@ -4432,7 +4560,7 @@ compile_def_function_body(
 	cctx->ctx_has_cmdmod = FALSE;
 	if (parse_command_modifiers(&ea, errormsg, &local_cmdmod, FALSE)
 								       == FAIL)
-	    goto linefail;
+	    return FAIL;
 	generate_cmdmods(cctx, &local_cmdmod);
 	undo_cmdmod(&local_cmdmod);
 
@@ -4468,7 +4596,7 @@ compile_def_function_body(
 		if (assign == OK)
 		    goto nextline;
 		if (assign == FAIL)
-		    goto linefail;
+		    return FAIL;
 	    }
 	}
 
@@ -4496,7 +4624,7 @@ compile_def_function_body(
 				   && !(local_cmdmod.cmod_flags & CMOD_LEGACY))
 		{
 		    semsg(_(e_colon_required_before_range_str), cmd);
-		    goto linefail;
+		    return FAIL;
 		}
 		ea.addr_count = 1;
 		if (ends_excmd2(line, ea.cmd))
@@ -4517,7 +4645,7 @@ compile_def_function_body(
 	{
 	    if (cctx->ctx_skip != SKIP_YES)
 		semsg(_(e_ambiguous_use_of_user_defined_command_str), ea.cmd);
-	    goto linefail;
+	    return FAIL;
 	}
 
 	// When using ":legacy cmd" always use compile_exec().
@@ -4542,7 +4670,7 @@ compile_def_function_body(
 		case CMD_finally:
 		case CMD_endtry:
 			semsg(_(e_cannot_use_legacy_with_command_str), ea.cmd);
-			goto linefail;
+			return FAIL;
 		default: break;
 	    }
 
@@ -4567,7 +4695,7 @@ compile_def_function_body(
 	    else
 	    {
 		semsg(_(e_command_not_recognized_str), ea.cmd);
-		goto linefail;
+		return FAIL;
 	    }
 	}
 
@@ -4584,17 +4712,20 @@ compile_def_function_body(
 	{
 	    semsg(_(e_unreachable_code_after_str),
 				     cctx->ctx_had_return ? "return" : "throw");
-	    goto linefail;
+	    return FAIL;
 	}
 
-	// When processing the end of an if-else block, don't clear the
-	// "ctx_had_throw" flag.  If an if-else block ends in a "throw"
+	// When processing the end of an if-else or try-catch block, don't
+	// clear the "ctx_had_throw" flag.  If such a block ends in a "throw"
 	// statement, then it is considered to end in a "return" statement.
 	// The "ctx_had_throw" is cleared immediately after processing the
-	// if-else block ending statement.
+	// block ending statement.
 	// Otherwise, clear the "had_throw" flag.
 	if (ea.cmdidx != CMD_else && ea.cmdidx != CMD_elseif
-						&& ea.cmdidx != CMD_endif)
+						&& ea.cmdidx != CMD_endif
+						&& ea.cmdidx != CMD_catch
+						&& ea.cmdidx != CMD_finally
+						&& ea.cmdidx != CMD_endtry)
 	    cctx->ctx_had_throw = FALSE;
 
 	p = skipwhite(p);
@@ -4611,7 +4742,7 @@ compile_def_function_body(
 	    if ((ea.argt & EX_RANGE) == 0 && ea.addr_count > 0)
 	    {
 		emsg(_(e_no_range_allowed));
-		goto linefail;
+		return FAIL;
 	    }
 	}
 
@@ -4691,9 +4822,14 @@ compile_def_function_body(
 		    break;
 	    case CMD_continue:
 		    line = compile_continue(p, cctx);
+		    // "continue" unconditionally jumps back to the loop,
+		    // like a "return".
+		    cctx->ctx_had_return = TRUE;
 		    break;
 	    case CMD_break:
 		    line = compile_break(p, cctx);
+		    // "break" unconditionally exits the loop, like a "return".
+		    cctx->ctx_had_return = TRUE;
 		    break;
 
 	    case CMD_try:
@@ -4702,13 +4838,16 @@ compile_def_function_body(
 	    case CMD_catch:
 		    line = compile_catch(p, cctx);
 		    cctx->ctx_had_return = FALSE;
+		    cctx->ctx_had_throw = FALSE;
 		    break;
 	    case CMD_finally:
 		    line = compile_finally(p, cctx);
 		    cctx->ctx_had_return = FALSE;
+		    cctx->ctx_had_throw = FALSE;
 		    break;
 	    case CMD_endtry:
 		    line = compile_endtry(p, cctx);
+		    cctx->ctx_had_throw = FALSE;
 		    break;
 	    case CMD_throw:
 		    line = compile_throw(p, cctx);
@@ -4756,7 +4895,7 @@ compile_def_function_body(
 
 	    case CMD_substitute:
 		    if (check_global_and_subst(ea.cmd, p) == FAIL)
-			goto linefail;
+			return FAIL;
 		    if (cctx->ctx_skip == SKIP_YES)
 			line = (char_u *)"";
 		    else
@@ -4793,14 +4932,14 @@ compile_def_function_body(
 	    case CMD_open:
 	    case CMD_t:
 	    case CMD_xit:
-		    not_in_vim9(&ea);
-		    goto linefail;
+		    not_in_vim9(&ea, false);
+		    return FAIL;
 
 	    case CMD_SIZE:
 		    if (cctx->ctx_skip != SKIP_YES)
 		    {
 			semsg(_(e_invalid_command_str), ea.cmd);
-			goto linefail;
+			return FAIL;
 		    }
 		    // We don't check for a next command here.
 		    line = (char_u *)"";
@@ -4809,9 +4948,10 @@ compile_def_function_body(
 	    case CMD_lua:
 	    case CMD_mzscheme:
 	    case CMD_perl:
+	    case CMD_python:
 	    case CMD_py3:
 	    case CMD_python3:
-	    case CMD_python:
+	    case CMD_pyx:
 	    case CMD_pythonx:
 	    case CMD_ruby:
 	    case CMD_tcl:
@@ -4828,30 +4968,30 @@ compile_def_function_body(
 		    if (cctx->ctx_skip != SKIP_YES)
 		    {
 			emsg(_(e_vim9script_can_only_be_used_in_script));
-			goto linefail;
+			return FAIL;
 		    }
 		    line = (char_u *)"";
 		    break;
 
 	    case CMD_class:
 		    emsg(_(e_class_can_only_be_used_in_script));
-		    goto linefail;
+		    return FAIL;
 
 	    case CMD_enum:
 		    emsg(_(e_enum_can_only_be_used_in_script));
-		    goto linefail;
+		    return FAIL;
 
 	    case CMD_interface:
 		    emsg(_(e_interface_can_only_be_used_in_script));
-		    goto linefail;
+		    return FAIL;
 
 	    case CMD_type:
 		    emsg(_(e_type_can_only_be_used_in_script));
-		    goto linefail;
+		    return FAIL;
 
 	    case CMD_global:
 		    if (check_global_and_subst(ea.cmd, p) == FAIL)
-			goto linefail;
+			return FAIL;
 		    // FALLTHROUGH
 	    default:
 		    // Not recognized, execute with do_cmdline_cmd().
@@ -4861,7 +5001,7 @@ compile_def_function_body(
 	}
 nextline:
 	if (line == NULL)
-	    goto linefail;
+	    return FAIL;
 	line = skipwhite(line);
 
 	// Undo any command modifiers.
@@ -4872,25 +5012,9 @@ nextline:
 	    iemsg("Type stack underflow");
 	    return FAIL;
 	}
-	continue;
-
-linefail:
-	// With ":source ++dryrun" go on with the next line, to report the
-	// errors in the rest of the function as well.
-	if (!source_dryrun)
-	    return FAIL;
-	if (*errormsg != NULL)
-	{
-	    emsg(*errormsg);
-	    *errormsg = NULL;
-	}
-	failed = TRUE;
-	did_emsg_before = did_emsg;
-	cctx->ctx_type_stack.ga_len = stack_len;
-	line = (char_u *)"";
     } // END of the loop over all the function body lines.
 
-    return failed ? FAIL : OK;
+    return OK;
 }
 
 /*
@@ -5054,6 +5178,9 @@ compile_dfunc_ufunc_cleanup(
 	emsg(_(e_compiling_def_function_failed));
 }
 
+// Nesting of compiling generic functions, see compile_def_function().
+static int generic_compile_depth = 0;
+
 /*
  * After ex_function() has collected all the function lines: parse and compile
  * the lines into instructions.
@@ -5086,6 +5213,20 @@ compile_def_function(
     int		save_cmod_flags = cmdmod.cmod_flags;
     int		do_estack_push;
     int		new_def_function = FALSE;
+    bool	is_generic = IS_GENERIC_FUNC(ufunc);
+
+    // Compiling a generic function instance may compile another one, e.g.
+    // with a type argument that is nested deeper each time.  Limit this
+    // like a recursive function call.
+    if (is_generic)
+    {
+	if (generic_compile_depth >= p_mfd)
+	{
+	    emsg(_(e_function_call_depth_is_higher_than_maxfuncdepth));
+	    return FAIL;
+	}
+	++generic_compile_depth;
+    }
 
     // allocated lines are freed at the end
     ga_init2(&lines_to_free, sizeof(char_u *), 50);
@@ -5093,7 +5234,11 @@ compile_def_function(
     // Initialize the ufunc and the compilation context
     if (compile_dfunc_ufunc_init(ufunc, outer_cctx, compile_type,
 						&new_def_function) == FAIL)
+    {
+	if (is_generic)
+	    --generic_compile_depth;
 	return FAIL;
+    }
 
     compile_dfunc_cctx_init(&cctx, outer_cctx, ufunc, compile_type);
 
@@ -5130,10 +5275,12 @@ compile_def_function(
     ufunc->uf_args_visible = ufunc->uf_args.ga_len;
 
     // Compiling an abstract method or a function in an interface is done to
-    // get the function type.  No code is actually compiled.
+    // get the function type.  No code is actually compiled.  Free the
+    // instructions generated for the default argument values.
     if (ufunc->uf_class != NULL && (IS_INTERFACE(ufunc->uf_class)
 						|| IS_ABSTRACT_METHOD(ufunc)))
     {
+	clear_instr_ga(instr);
 	ufunc->uf_def_status = UF_NOT_COMPILED;
 	ret = OK;
 	goto erret;
@@ -5185,6 +5332,8 @@ erret:
     ga_clear_strings(&lines_to_free);
     free_locals(&cctx);
     ga_clear(&cctx.ctx_type_stack);
+    if (is_generic)
+	--generic_compile_depth;
     return ret;
 }
 
@@ -5202,13 +5351,18 @@ set_function_type(ufunc_T *ufunc)
     {
 	if (ufunc->uf_type_list.ga_itemsize == 0)
 	    ga_init2(&ufunc->uf_type_list, sizeof(type_T *), 10);
-	ufunc->uf_func_type = alloc_func_type(ufunc->uf_ret_type,
+	type_T *ft = alloc_func_type(ufunc->uf_ret_type,
 					   argcount, &ufunc->uf_type_list);
-	// Add argument types to the function type.
-	if (func_type_add_arg_types(ufunc->uf_func_type,
-				    argcount + varargs,
-				    &ufunc->uf_type_list) == FAIL)
+	// When out of memory a static type is returned, it must not be
+	// changed.  Use the type of any function then.
+	if ((ft->tt_flags & TTFLAG_STATIC)
+		|| func_type_add_arg_types(ft, argcount + varargs,
+					    &ufunc->uf_type_list) == FAIL)
+	{
+	    ufunc->uf_func_type = &t_func_any;
 	    return;
+	}
+	ufunc->uf_func_type = ft;
 	ufunc->uf_func_type->tt_argcount = argcount + varargs;
 	ufunc->uf_func_type->tt_min_argcount =
 				      argcount - ufunc->uf_def_args.ga_len;

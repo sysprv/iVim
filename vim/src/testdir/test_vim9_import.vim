@@ -1356,6 +1356,36 @@ def Test_autoload_import_deleted()
   v9.CheckScriptFailure(lines, 'E484:')
 enddef
 
+" Test for an autoload script that sources the importing script again while it
+" is loaded for the first use of the import: the import is gone then.  The use
+" of freed memory was only detected with ASan or valgrind.
+def Test_autoload_import_sources_importer()
+  var lines =<< trim END
+    vim9script
+    source XimportReent.vim
+    export var x = 5
+  END
+  writefile(lines, 'XautoReent.vim', 'D')
+  lines =<< trim END
+    vim9script
+    if !exists('g:import_reent_done')
+      g:import_reent_done = 1
+      import autoload './XautoReent.vim'
+      g:import_reent_x = XautoReent.x
+    endif
+  END
+  writefile(lines, 'XimportReent.vim', 'D')
+  try
+    source XimportReent.vim
+  catch
+    g:import_reent_err = v:exception
+  endtry
+  assert_false(exists('g:import_reent_x'))
+  assert_match('E121: Undefined variable: XautoReent',
+        get(g:, 'import_reent_err', ''))
+  unlet! g:import_reent_done g:import_reent_x g:import_reent_err
+enddef
+
 def Test_autoload_import_using_const()
   mkdir('Xdir/autoload', 'pR')
   var lines =<< trim END
@@ -2878,6 +2908,59 @@ def Test_import_autoload_func_as_value()
   v9.CheckScriptFailure(lines, 'E121: Undefined variable: NoSuchFunc', 1)
 enddef
 
+" Test for using :defer with an imported function
+def Test_defer_imported_func()
+  mkdir('Xdeferdir/import/probe', 'pR')
+  mkdir('Xdeferdir/autoload/probe', 'p')
+  var lines =<< trim END
+      vim9script
+      export def Clean(s: string = 'x')
+        g:defer_result ..= s
+      enddef
+  END
+  writefile(lines, 'Xdeferdir/import/probe/lib.vim')
+  writefile(lines, 'Xdeferdir/autoload/probe/alib.vim')
+  writefile(lines, 'XdeferRel.vim', 'D')
+  writefile(lines, 'XdeferRelAuto.vim', 'D')
+  var save_rtp = &rtp
+  exe 'set rtp^=' .. getcwd() .. '/Xdeferdir'
+
+  lines =<< trim END
+      vim9script
+      import 'probe/lib.vim' as L
+      import autoload 'probe/alib.vim' as A
+      import './XdeferRel.vim' as R
+      import autoload './XdeferRelAuto.vim' as RA
+
+      def Imported()
+        defer L.Clean('1')
+        defer A.Clean('2')
+        defer R.Clean('3')
+        defer RA.Clean('4')
+        var F = L.Clean
+        defer F()
+        g:defer_result = 'start-'
+      enddef
+      Imported()
+      assert_equal('start-x4321', g:defer_result)
+  END
+  v9.CheckScriptSuccess(lines)
+
+  # A value of type "any" that is not a function fails at runtime
+  lines =<< trim END
+      vim9script
+      def NotAFunc()
+        var x: any = 10
+        defer x()
+      enddef
+      NotAFunc()
+  END
+  v9.CheckScriptFailure(lines, 'E1029: Expected function or partial but got number', 2)
+
+  &rtp = save_rtp
+  unlet g:defer_result
+enddef
+
 def Test_import_autoload_override()
   mkdir('Xoverdir/autoload', 'pR')
   var save_rtp = &rtp
@@ -3454,6 +3537,34 @@ def Test_imported_class_as_def_func_rettype()
   v9.CheckScriptSuccess(lines)
 enddef
 
+" Test for an autoload script sourced for the value of an exported variable
+def Test_export_value_sources_autoload_script()
+  for kind in ['var', 'const', 'final']
+    var lines =<< trim END
+      vim9script
+      export const VALUE = 42
+      export def Get(): number
+        return 7
+      enddef
+    END
+    writefile(lines, $'Xexportvalue_{kind}1.vim', 'D')
+
+    lines =<< eval trim END
+      vim9script
+      import autoload './Xexportvalue_{kind}1.vim' as A
+      export {kind} x = A.VALUE + A.Get()
+    END
+    writefile(lines, $'Xexportvalue_{kind}2.vim', 'D')
+
+    lines =<< eval trim END
+      vim9script
+      import './Xexportvalue_{kind}2.vim' as B
+      assert_equal(49, B.x)
+    END
+    v9.CheckScriptSuccess(lines)
+  endfor
+enddef
+
 " Test for don't crash when using a combination of import and class extends
 def Test_vim9_import_and_class_extends()
   var lines =<< trim END
@@ -3657,6 +3768,14 @@ def Test_enum_from_auloaded_script()
       assert_equal('Green', c.name)
     enddef
     CheckColor()
+
+    # the autoloaded enum can be used as an argument type
+    def Paint(c: color.Color): string
+      return c.name .. c.ordinal
+    enddef
+    assert_equal('Blue2', Paint(color.Color.Blue))
+    assert_equal(['Red', 'Green', 'Blue'],
+                 color.Color.values->mapnew((_, v) => v.name))
   END
   v9.CheckScriptSuccess(lines)
 
@@ -3831,6 +3950,53 @@ def Test_autoload_reload_export_class()
   assert_fails('source Xreloadcldir/autoload/Xenum.vim', 'E1041:')
 
   &rtp = save_rtp
+enddef
+
+
+" Using the class variables and class methods of an imported class.
+def Test_imported_class_static_members()
+  var lines =<< trim END
+    vim9script
+    export class A
+      public static var sv: number = 10
+      static var ro: string = 'read-only'
+      var n: number = 1
+      static def F(): string
+        return 'F'
+      enddef
+    endclass
+  END
+  writefile(lines, 'XimportStaticMembers.vim', 'D')
+
+  lines =<< trim END
+    vim9script
+    import './XimportStaticMembers.vim' as X
+
+    assert_equal('F', X.A.F())
+    assert_equal(10, X.A.sv)
+    assert_equal('read-only', X.A.ro)
+    X.A.sv = 20
+    assert_equal(20, X.A.sv)
+
+    var l: list<X.A> = [X.A.new()]
+    assert_equal(1, l[0].n)
+    assert_true(instanceof(l[0], X.A))
+
+    def Compiled(): string
+      X.A.sv += 1
+      return X.A.F() .. X.A.sv
+    enddef
+    assert_equal('F21', Compiled())
+  END
+  v9.CheckScriptSuccess(lines)
+
+  # A read-only class variable cannot be changed using the import
+  lines =<< trim END
+    vim9script
+    import './XimportStaticMembers.vim' as X
+    X.A.ro = 'x'
+  END
+  v9.CheckScriptFailure(lines, 'E1335: Variable "ro" in class "A" is not writable', 3)
 enddef
 
 " vim: ts=8 sw=2 sts=2 expandtab tw=80 fdm=marker

@@ -169,6 +169,7 @@ static struct vimvar
     {VV_NAME("termosc",	 VAR_STRING), NULL, VV_RO},
     {VV_NAME("vim_did_init",	 VAR_NUMBER), NULL, VV_RO},
     {VV_NAME("clipproviders",	 VAR_DICT), NULL, VV_RO},
+    {VV_NAME("imagebackend",	 VAR_STRING), NULL, VV_RO}
 };
 
 // shorthand
@@ -273,6 +274,7 @@ evalvars_init(void)
     set_vim_var_nr(VV_ECHOSPACE,    sc_col - 1);
 
     set_vim_var_dict(VV_COLORNAMES, dict_alloc());
+    set_vim_var_dict(VV_CLIPPROVIDERS, dict_alloc());
 
 #ifdef FEAT_PYTHON3
     set_vim_var_nr(VV_PYTHON3_VERSION, python3_version());
@@ -941,7 +943,8 @@ heredoc_get(exarg_T *eap, char_u *cmd, int script_get, int vim9compile)
 	{
 	    if (compile_all_expr_in_str(str, evalstr, cctx) == FAIL)
 	    {
-		vim_free(theline);
+		if (!heredoc_in_string)
+		    vim_free(theline);
 		vim_free(text_indent);
 		list_free(l);
 		return FAIL;
@@ -1128,36 +1131,6 @@ ex_let(exarg_T *eap)
 	return;
     }
 
-    if (source_dryrun && vim9script && (flags & ASSIGN_NO_DECL) == 0)
-    {
-	// ":source ++dryrun": skip the expression, it may span lines, and only
-	// declare the variables.
-	int	save_skip = eap->skip;
-
-	eap->skip = TRUE;
-	if (expr[0] == '=' && expr[1] == '<' && expr[2] == '<')
-	{
-	    list_T *l = heredoc_get(eap, expr + 3, FALSE, FALSE);
-
-	    if (l != NULL)
-		list_free(l);
-	}
-	else
-	{
-	    evalarg_T	evalarg;
-
-	    ++emsg_skip;
-	    fill_evalarg_from_eap(&evalarg, eap, TRUE);
-	    expr = skipwhite_and_linebreak(expr + 1, &evalarg);
-	    (void)eval0(expr, &rettv, eap, &evalarg);
-	    --emsg_skip;
-	    clear_evalarg(&evalarg, eap);
-	}
-	eap->skip = save_skip;
-	vim9_declare_dryrun(arg, flags & (ASSIGN_CONST | ASSIGN_FINAL));
-	return;
-    }
-
     if (expr[0] == '=' && expr[1] == '<' && expr[2] == '<')
     {
 	list_T	*l = NULL;
@@ -1204,6 +1177,7 @@ ex_let(exarg_T *eap)
 	{
 	    // +=, /=, etc. require an existing variable
 	    semsg(_(e_cannot_use_operator_on_new_variable_str), eap->arg);
+	    return;
 	}
 	else if (vim_strchr((char_u *)"+-*/%.", *expr) != NULL)
 	{
@@ -1226,6 +1200,7 @@ ex_let(exarg_T *eap)
 	vim_strncpy(op, expr - len, len);
 	semsg(_(e_white_space_required_before_and_after_str_at_str),
 							       op, argend);
+	return;
     }
 
     if (eap->skip)
@@ -1273,9 +1248,11 @@ ex_let_vars(
     int		i;
     int		var_idx = 0;
     listitem_T	*item = NULL;
+    list_T	*copy_l = NULL;
     typval_T	ltv;
     int		is_list = tv->v_type == VAR_LIST;
     int		idx;
+    int		ret = FAIL;
 
     if (tv->v_type == VAR_VOID)
     {
@@ -1334,8 +1311,11 @@ ex_let_vars(
 
     if (is_list)
     {
-	CHECK_LIST_MATERIALIZE(l);
-	item = l->lv_first;
+	// Evaluating a target may change the List, use a copy.
+	copy_l = list_copy(l, FALSE, TRUE, 0);
+	if (copy_l == NULL)
+	    return FAIL;
+	item = copy_l->lv_first;
     }
     else
 	idx = 0;
@@ -1352,7 +1332,7 @@ ex_let_vars(
 	else
 	    idx++;
 	if (arg == NULL)
-	    return FAIL;
+	    goto theend;
 
 	arg = skipwhite(arg);
 	if (*arg == ';')
@@ -1365,12 +1345,16 @@ ex_let_vars(
 		// after ';'.  Create a new list for this.
 		l = list_alloc();
 		if (l == NULL)
-		    return FAIL;
+		    goto theend;
 
 		// list
 		while (item != NULL)
 		{
-		    list_append_tv(l, &item->li_tv);
+		    if (list_append_tv(l, &item->li_tv) == FAIL)
+		    {
+			list_free(l);
+			goto theend;
+		    }
 		    item = item->li_next;
 		}
 
@@ -1383,7 +1367,7 @@ ex_let_vars(
 	    {
 		tuple_T	*new_tuple = tuple_alloc();
 		if (new_tuple == NULL)
-		    return FAIL;
+		    goto theend;
 
 		// Put the rest of the tuple (may be empty) in the var
 		// after ';'.  Create a new tuple for this.
@@ -1396,7 +1380,7 @@ ex_let_vars(
 		    {
 			clear_tv(&new_tv);
 			tuple_unref(new_tuple);
-			return FAIL;
+			goto theend;
 		    }
 		    idx++;
 		}
@@ -1412,17 +1396,20 @@ ex_let_vars(
 			flags | ASSIGN_UNPACK, (char_u *)"]", op, var_idx);
 	    clear_tv(&ltv);
 	    if (arg == NULL)
-		return FAIL;
+		goto theend;
 	    break;
 	}
 	else if (*arg != ',' && *arg != ']')
 	{
 	    internal_error("ex_let_vars()");
-	    return FAIL;
+	    goto theend;
 	}
     }
+    ret = OK;
 
-    return OK;
+theend:
+    list_unref(copy_l);
+    return ret;
 }
 
 /*
@@ -2192,7 +2179,7 @@ do_unlet_var(
 	listitem_remove(lp->ll_list, lp->ll_li);
     else if (lp->ll_dict != NULL)
 	// unlet a Dictionary item.
-	dictitem_remove(lp->ll_dict, lp->ll_di, "unlet");
+	ret = dictitem_remove(lp->ll_dict, lp->ll_di, "unlet");
     else
     {
 	semsg(_(e_cannot_unlet_imported_item_str), lp->ll_name);
@@ -2816,6 +2803,33 @@ get_vim_var_type(int idx, garray_T *type_list)
 }
 
 /*
+ * Add what getinfo() reports for the v: variable "name", without the "v:", to
+ * "d".  Returns FAIL when there is no such variable.
+ */
+    int
+vim_var_info(char_u *name, dict_T *d)
+{
+    int		di_flags;
+    int		idx = find_vim_var(name, &di_flags);
+    garray_T	type_list;
+    char	*tofree;
+
+    if (idx < 0)
+	return FAIL;
+    vim_snprintf((char *)IObuff, IOSIZE, "v:%s", vimvars[idx].vv_name);
+    dict_add_string(d, "name", IObuff);
+    dict_add_bool(d, "available", TRUE);
+    ga_init2(&type_list, sizeof(type_T *), 10);
+    char *type = type_name(get_vim_var_type(idx, &type_list), &tofree);
+    dict_add_string(d, "type", (char_u *)type);
+    vim_free(tofree);
+    clear_type_list(&type_list);
+    dict_add_bool(d, "readonly", (vimvars[idx].vv_flags & VV_RO) != 0);
+    dict_add_bool(d, "compat", (vimvars[idx].vv_flags & VV_COMPAT) != 0);
+    return OK;
+}
+
+/*
  * Set v: variable to "tv".  Only accepts the same type.
  * Takes over the value of "tv".
  */
@@ -3358,8 +3372,9 @@ eval_variable(
 
 	    // If a list or tuple or dict variable wasn't initialized and has
 	    // meaningful type, do it now.  Not for global variables, they are
-	    // not declared.
-	    if (ht != &globvarht)
+	    // not declared.  Not for function arguments, the a: dict does not
+	    // own their values.
+	    if (ht != &globvarht && ht != get_funccal_args_ht())
 	    {
 		if (tv->v_type == VAR_DICT && tv->vval.v_dict == NULL
 					    && ((type != NULL && !was_assigned)
@@ -3973,12 +3988,8 @@ delete_autoload_export_vars(char_u *prefix)
 	    dictitem_T	*di = HI2DI(hi);
 
 	    --todo;
-	    // Keep a class or enum: existing objects still refer to it.  Not
-	    // in a dry run, nor one a dry run defined: no object was made.
-	    if ((di->di_tv.v_type != VAR_CLASS || source_dryrun
-			|| (di->di_tv.vval.v_class != NULL
-			    && (di->di_tv.vval.v_class->class_flags
-							     & CLASS_DRYRUN)))
+	    // Keep a class or enum: existing objects still refer to it.
+	    if (di->di_tv.v_type != VAR_CLASS
 		    && STRNCMP(di->di_key, prefix, prefixlen) == 0)
 		delete_var(&globvarht, hi);
 	}
@@ -4420,9 +4431,15 @@ set_var_const(
 	// A Vim9 script-local variable is also added to sn_all_vars and
 	// sn_var_vals. It may set "type" from "tv".
 	if (var_in_vim9script || var_in_autoload)
+	{
+	    // A loop variable gets other values later, without a type check,
+	    // don't use the type of the first value.
+	    if (type == NULL && (flags & ASSIGN_FOR_LOOP))
+		type = &t_any;
 	    update_vim9_script_var(TRUE, di,
 		    var_in_autoload ? name : di->di_key, flags,
 			  tv, &type, (flags & ASSIGN_NO_MEMBER_TYPE) == 0);
+	}
     }
 
     dest_tv = &di->di_tv;
@@ -5391,6 +5408,12 @@ set_callback(callback_T *dest, callback_T *src)
     {
 	dest->cb_name = vim_strsave(src->cb_name);
 	dest->cb_free_name = TRUE;
+	if (dest->cb_name == NULL)
+	{
+	    // out of memory: release the reference to the function
+	    func_unref(src->cb_name);
+	    dest->cb_free_name = FALSE;
+	}
     }
     *src = (callback_T){0};
 }

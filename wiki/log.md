@@ -127,3 +127,8 @@ kills iVim.
 Lua and python 3.7 removed; iVim's GUI, headers and help pages moved to
 `iVim/`; the project's vim file list is generated. build, ios-system,
 vim-upgrade, seams (now with a status section) updated.
+
+## [2026-12-30] update | vim 9.2.1629
+
+Upgraded with the new `scripts/update-vim.sh`; vim-upgrade rewritten around
+it.

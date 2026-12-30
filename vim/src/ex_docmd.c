@@ -824,7 +824,7 @@ do_cmdline(
 	if (next_cmdline == NULL
 #ifdef FEAT_EVAL
 		&& !force_abort
-		&& (cstack.cs_idx < 0 || source_dryrun)
+		&& cstack.cs_idx < 0
 		&& !(getline_is_func && func_has_abort(real_cookie))
 #endif
 							)
@@ -1215,10 +1215,7 @@ do_cmdline(
      */
     while (!((got_int
 #ifdef FEAT_EVAL
-		    // With ":source ++dryrun" an error does not stop the
-		    // script, nothing is executed anyway.
-		    || (did_emsg && (force_abort
-				       || (in_vim9script() && !source_dryrun)))
+		    || (did_emsg && (force_abort || in_vim9script()))
 		    || did_throw
 #endif
 	     )
@@ -1754,39 +1751,6 @@ comment_start(char_u *p, int starts_with_colon UNUSED)
 #define CURRENT_TAB_NR current_tab_nr(curtab)
 #define LAST_TAB_NR current_tab_nr(NULL)
 
-#ifdef FEAT_EVAL
-/*
- * Return TRUE if the command "cmdidx" is executed with ":source ++dryrun":
- * one that defines something.  "no_keyword" is TRUE for a Vim9 assignment,
- * which is CMD_var without the ":var" keyword.
- */
-    static int
-dryrun_executes(cmdidx_T cmdidx, int no_keyword)
-{
-    switch (cmdidx)
-    {
-	case CMD_vim9script:
-	case CMD_scriptencoding:
-	case CMD_scriptversion:
-	case CMD_import:
-	case CMD_def:
-	case CMD_function:
-	case CMD_class:
-	case CMD_abstract:
-	case CMD_interface:
-	case CMD_enum:
-	case CMD_type:
-	    return TRUE;
-	case CMD_var:
-	case CMD_const:
-	case CMD_final:
-	    return !no_keyword;
-	default:
-	    return FALSE;
-    }
-}
-#endif
-
 /*
  * Execute one Ex command.
  *
@@ -1833,6 +1797,7 @@ do_one_cmd(
 #endif
     int		sourcing = flags & DOCMD_VERBOSE;
     int		did_append_cmd = FALSE;
+    char_u	*newline_cut = NULL;	// where the argument ends at a newline
 
     CLEAR_FIELD(ea);
     ea.line1 = 1;
@@ -1948,12 +1913,6 @@ do_one_cmd(
 	p = find_ex_command(&ea, NULL, NULL, NULL);
 
 #ifdef FEAT_EVAL
-    // With ":source ++dryrun" only a command that defines something is
-    // executed, also inside a block that is not active.
-    if (source_dryrun)
-	ea.skip = did_emsg || got_int || did_throw
-				    || !dryrun_executes(ea.cmdidx, p == ea.cmd);
-
 # ifdef FEAT_PROFILE
     // Count this line for profiling if skip is TRUE.
     if (do_profiling == PROF_YES
@@ -2292,6 +2251,22 @@ do_one_cmd(
 #endif
 
     /*
+     * ":d[elete]" may be immediately followed by any number of contiguous 'l',
+     * 'p' or '#' flags (not in Vim9 script)
+     */
+    if (!in_vim9script() && ea.cmdidx == CMD_delete)
+	while (vim_strchr((char_u *)"lp#", *p) != NULL)
+	{
+	    if (*p == 'l')
+		ea.flags |= EXFLAG_LIST;
+	    else if (*p == 'p')
+		ea.flags |= EXFLAG_PRINT;
+	    else
+		ea.flags |= EXFLAG_NR;
+	    ++p;
+	}
+
+    /*
      * Skip to start of argument.
      * Don't do this for the ":!" command, because ":!! -l" needs the space.
      */
@@ -2399,6 +2374,7 @@ do_one_cmd(
 	    {
 		ea.nextcmd = p + 1;
 		*p = NUL;
+		newline_cut = p;
 		break;
 	    }
 	}
@@ -2528,10 +2504,13 @@ do_one_cmd(
 
 	    // commands that read a block of lines
 	    case CMD_abstract:
+	    case CMD_append:
 	    case CMD_autocmd:
+	    case CMD_change:
 	    case CMD_class:
 	    case CMD_command:
 	    case CMD_enum:
+	    case CMD_insert:
 	    case CMD_interface:
 	    case CMD_loadkeymap:
 				break;
@@ -2553,9 +2532,11 @@ do_one_cmd(
 	    case CMD_dsearch:
 	    case CMD_dsplit:
 	    case CMD_echo:
+	    case CMD_echoconsole:
 	    case CMD_echoerr:
 	    case CMD_echomsg:
 	    case CMD_echon:
+	    case CMD_echowindow:
 	    case CMD_eval:
 	    case CMD_execute:
 	    case CMD_filter:
@@ -2585,6 +2566,8 @@ do_one_cmd(
 	    case CMD_py3:
 	    case CMD_python3:
 	    case CMD_python:
+	    case CMD_pyx:
+	    case CMD_pythonx:
 	    case CMD_return:
 	    case CMD_rightbelow:
 	    case CMD_ruby:
@@ -2682,6 +2665,14 @@ do_one_cmd(
 	if (ea.errmsg != NULL)
 	    errormsg = ea.errmsg;
     }
+
+    // A command such as ":autocmd" may continue after a '|' in its argument.
+    // Then the lines after the newline must follow that command.  Not for a
+    // command that expands file names, it may reallocate the command line.
+    if (newline_cut != NULL && !(ea.argt & EX_XFILE) && ea.nextcmd != NULL
+	    && ea.nextcmd >= ea.arg && ea.nextcmd <= newline_cut
+	    && *newline_cut == NUL)
+	*newline_cut = '\n';
 
 #ifdef FEAT_EVAL
     // A command will reset "is_export" when exporting an item.  If it is still
@@ -3168,6 +3159,7 @@ parse_command_modifiers(
 				break;
 			    if (!skip_only)
 			    {
+				vim_regfree(cmod->cmod_filter_regmatch.regprog);
 				cmod->cmod_filter_regmatch.regprog =
 						vim_regcomp(reg_pat, RE_MAGIC);
 				if (cmod->cmod_filter_regmatch.regprog == NULL)
@@ -3784,7 +3776,6 @@ find_ex_command(
 {
     int		len;
     char_u	*p;
-    int		i;
 #ifndef FEAT_EVAL
     int		vim9 = FALSE;
 #else
@@ -3837,8 +3828,15 @@ find_ex_command(
 
 	    if (vim9 && *p == '<')
 	    {
+		char_u *cmdp = eap->cmd;
+
+		// "s<foo<bar<" is an Ex command
+		if (ASCII_ISLOWER(*cmdp))
+		    while (ASCII_ISALNUM(*cmdp))
+			++cmdp;
+
 		// generic function type args
-		if (skip_generic_func_type_args(&p) == FAIL)
+		if (cmdp != p && skip_generic_func_type_args(&p) == FAIL)
 		{
 		    eap->cmdidx = CMD_SIZE;
 		    return p;
@@ -4054,23 +4052,31 @@ find_ex_command(
 	// check for non-alpha command
 	if (p == eap->cmd && vim_strchr((char_u *)"@*!=><&~#}", *p) != NULL)
 	    ++p;
+
 	len = (int)(p - eap->cmd);
-	// The "d" command can directly be followed by 'l' or 'p' flag, when
-	// not in Vim9 script.
-	if (!vim9 && *eap->cmd == 'd' && (p[-1] == 'l' || p[-1] == 'p'))
+
+	// ":d[elete]" may be immediately followed by any number of contiguous
+	// 'l' or 'p' flags (not in Vim9 script)
+	if (!vim9 && *eap->cmd == 'd')
 	{
-	    // Check for ":dl", ":dell", etc. to ":deletel": that's
-	    // :delete with the 'l' flag.  Same for 'p'.
-	    for (i = 0; i < len; ++i)
-		if (eap->cmd[i] != ((char_u *)"delete")[i])
+	    int cmdlen;   // length of d\%[elete]
+	    int matchlen; // length of d\%[elete][lp]*
+
+	    // longest prefix of the name that matches "delete"
+	    for (cmdlen = 0; cmdlen < len; ++cmdlen)
+		if (eap->cmd[cmdlen] != ((char_u *)"delete")[cmdlen])
 		    break;
-	    if (i == len - 1)
+
+	    // the rest of the candidate match must be 'l' or 'p' flags,
+	    // otherwise this is another command like ":dl[ist]"
+	    for (matchlen = cmdlen; matchlen < len; ++matchlen)
+		if (eap->cmd[matchlen] != 'l' && eap->cmd[matchlen] != 'p')
+		    break;
+
+	    if (matchlen == len)
 	    {
-		--len;
-		if (p[-1] == 'l')
-		    eap->flags |= EXFLAG_LIST;
-		else
-		    eap->flags |= EXFLAG_PRINT;
+		len = cmdlen;
+		p = eap->cmd + cmdlen;
 	    }
 	}
 
@@ -4282,6 +4288,132 @@ cmd_exists(char_u *name)
 }
 
 /*
+ * Add the attributes of an Ex command to "d" in the terms of ":command":
+ * "argt" are the EX_ flags, "addr_type" the address type and "def" the
+ * default for a range or count, -1 when there is none.
+ */
+    void
+ex_command_attrs(dict_T *d, long_u argt, cmd_addr_T addr_type, long def)
+{
+    static char *addr_names[] = {
+	"lines", "windows", "arguments", "loaded_buffers", "buffers", "tabs",
+	"tabs_relative", "quickfix_valid", "quickfix", "unsigned", "other",
+	"none"
+    };
+    char	*nargs;
+    char	*range;
+    char	numbuf[NUMBUFLEN];
+    long	count = -1;
+
+    if (!(argt & EX_EXTRA))
+	nargs = "0";
+    else if (!(argt & EX_NOSPC))
+	nargs = (argt & EX_NEEDARG) ? "+" : "*";
+    else if (!(argt & EX_NEEDARG))
+	nargs = "?";
+    else
+	nargs = (argt & EX_ARGSPACE) ? "_" : "1";
+    dict_add_string(d, "nargs", (char_u *)nargs);
+
+    if (!(argt & EX_RANGE))
+	range = "";
+    else if (argt & EX_DFLALL)
+	range = "%";
+    else if (def >= 0 && !(argt & EX_COUNT))
+    {
+	// "-range=N": the default count in the place of the range, as listed
+	// by ":command".
+	vim_snprintf(numbuf, sizeof(numbuf), "%ld", def);
+	range = numbuf;
+    }
+    else
+	range = ".";
+    if (argt & EX_COUNT)
+	count = def < 0 ? 0 : def;
+    dict_add_string(d, "range", (char_u *)range);
+    dict_add_number(d, "count", count);
+    dict_add_bool(d, "bang", (argt & EX_BANG) != 0);
+    dict_add_bool(d, "bar", (argt & EX_TRLBAR) != 0);
+    dict_add_bool(d, "register", (argt & EX_REGSTR) != 0);
+    dict_add_string(d, "addr", (char_u *)addr_names[addr_type]);
+}
+
+/*
+ * Add what getinfo() reports for the Ex command "name" to "d".  "vim9" is TRUE
+ * to find the command as in Vim9 script, FALSE as in legacy script, -1 for the
+ * context of the caller.
+ * Returns FAIL when there is no such command or the abbreviation is
+ * ambiguous.
+ */
+    int
+ex_command_info(char_u *name, int vim9, dict_T *d)
+{
+    exarg_T	ea;
+    char_u	*p;
+    int		i;
+    int		j;
+    int		save_cmod_flags = cmdmod.cmod_flags;
+    int		ret = OK;
+
+    if (vim9 != -1)
+    {
+	cmdmod.cmod_flags &= ~(CMOD_VIM9CMD | CMOD_LEGACY);
+	cmdmod.cmod_flags |= vim9 ? CMOD_VIM9CMD : CMOD_LEGACY;
+    }
+
+    // An abbreviation of a command modifier, like ":bo" for ":botright".
+    for (i = 0; i < (int)ARRAY_LENGTH(cmdmod_info_tab); ++i)
+    {
+	for (j = 0; name[j] != NUL; ++j)
+	    if (name[j] != cmdmod_info_tab[i].name[j])
+		break;
+	if (name[j] == NUL && j >= cmdmod_info_tab[i].minlen)
+	{
+	    name = (char_u *)cmdmod_info_tab[i].name;
+	    break;
+	}
+    }
+
+    // For ":2match" and ":3match" we need to skip the number.
+    ea.cmd = (*name == '2' || *name == '3') ? name + 1 : name;
+    ea.cmdidx = (cmdidx_T)0;
+    ea.flags = 0;
+    ea.addr_count = 0;
+    // Don't complain about using "en" or ":let" in Vim9 script.
+    ++emsg_silent;
+    p = find_ex_command(&ea, NULL, NULL, NULL);
+    if (p == NULL || ea.cmdidx == CMD_SIZE
+	    || (vim_isdigit(*name) && ea.cmdidx != CMD_match)
+	    || *skipwhite(p) != NUL
+	    || not_in_vim9(&ea, true) == FAIL)
+	ret = FAIL;
+    --emsg_silent;
+
+    if (ret == FAIL)
+	;
+    else if (IS_USER_CMDIDX(ea.cmdidx))
+	ret = user_command_info(ea.useridx, ea.cmdidx, d);
+    else
+    {
+	int	notimpl = cmdnames[ea.cmdidx].cmd_func == ex_ni
+# ifdef HAVE_EX_SCRIPT_NI
+			    || cmdnames[ea.cmdidx].cmd_func == ex_script_ni
+# endif
+			    ;
+
+	dict_add_string(d, "name", cmdnames[ea.cmdidx].cmd_name);
+	dict_add_string(d, "kind", (char_u *)(
+		    cmdnames[ea.cmdidx].cmd_func == ex_wrongmodifier
+						    ? "modifier" : "builtin"));
+	dict_add_bool(d, "available", !notimpl);
+	ex_command_attrs(d, cmdnames[ea.cmdidx].cmd_argt,
+				       cmdnames[ea.cmdidx].cmd_addr_type, -1);
+    }
+    cmdmod.cmod_flags = save_cmod_flags;
+    return ret;
+}
+
+/*
  * "fullcommand" function
  */
     void
@@ -4325,17 +4457,8 @@ f_fullcommand(typval_T *argvars, typval_T *rettv)
     if (p == NULL || ea.cmdidx == CMD_SIZE)
 	goto theend;
 
-    if (vim9script)
-    {
-	int	     res;
-
-	++emsg_silent;
-	res = not_in_vim9(&ea);
-	--emsg_silent;
-
-	if (res == FAIL)
-	    goto theend;
-    }
+    if (vim9script && not_in_vim9(&ea, true) == FAIL)
+	goto theend;
 
     rettv->vval.v_string = vim_strsave(IS_USER_CMDIDX(ea.cmdidx)
 				 ? get_user_command_name(ea.useridx, ea.cmdidx)
@@ -4381,7 +4504,6 @@ skip_range(
     int		*ctx)		// pointer to xp_context or NULL
 {
     char_u	*cmd = cmd_start;
-    unsigned	delim;
 
     while (vim_strchr((char_u *)" \t0123456789.$%'/?-+,;\\", *cmd) != NULL)
     {
@@ -4410,10 +4532,7 @@ skip_range(
 	}
 	else if (*cmd == '/' || *cmd == '?')
 	{
-	    delim = *cmd++;
-	    while (*cmd != NUL && *cmd != delim)
-		if (*cmd++ == '\\' && *cmd != NUL)
-		    ++cmd;
+	    cmd = skip_regexp(cmd + 1, *cmd, magic_isset());
 	    if (*cmd == NUL && ctx != NULL)
 		*ctx = EXPAND_NOTHING;
 	}
@@ -6876,7 +6995,7 @@ ex_stop(exarg_T *eap)
 ex_exit(exarg_T *eap)
 {
 #ifdef FEAT_EVAL
-    if (not_in_vim9(eap) == FAIL)
+    if (not_in_vim9(eap, false) == FAIL)
 	return;
 #endif
     if (cmdwin_type != 0)
@@ -7721,7 +7840,7 @@ ex_open(exarg_T *eap)
     char_u	*p;
 
 #ifdef FEAT_EVAL
-    if (not_in_vim9(eap) == FAIL)
+    if (not_in_vim9(eap, false) == FAIL)
 	return;
 #endif
     curwin->w_cursor.lnum = eap->line2;
@@ -8179,9 +8298,10 @@ get_prevdir(cdscope_T scope)
  * Deal with the side effects of changing the current directory.
  * When 'scope' is CDSCOPE_TABPAGE then this was after an ":tcd" command.
  * When 'scope' is CDSCOPE_WINDOW then this was after an ":lcd" command.
+ * "old_dir" is the directory before the change, NULL if unknown.
  */
     void
-post_chdir(cdscope_T scope)
+post_chdir(cdscope_T scope, char_u *old_dir)
 {
     if (scope != CDSCOPE_WINDOW)
 	// Clear tab local directory for both :cd and :tcd
@@ -8212,7 +8332,10 @@ post_chdir(cdscope_T scope)
     }
 
     last_chdir_reason = NULL;
-    shorten_fnames(vim_strchr(p_cpo, CPO_NOSYMLINKS) == NULL);
+    if (vim_strchr(p_cpo, CPO_NOSYMLINKS) == NULL || old_dir == NULL)
+	shorten_fnames(TRUE);
+    else
+	shorten_fnames_keep_symlinks(old_dir);
 }
 
 /*
@@ -8333,7 +8456,7 @@ changedir_func(
     tofree = *pp;  // new_dir may use this
     *pp = pdir;
 
-    post_chdir(scope);
+    post_chdir(scope, pdir);
 
     if (dir_differs)
 	apply_autocmds(EVENT_DIRCHANGED, acmd_fname, new_dir, FALSE, curbuf);
@@ -8745,7 +8868,7 @@ ex_copymove(exarg_T *eap)
     long	n;
 
 #ifdef FEAT_EVAL
-    if (not_in_vim9(eap) == FAIL)
+    if (not_in_vim9(eap, false) == FAIL)
 	return;
 #endif
     n = get_address(eap, &eap->arg, eap->addr_type, FALSE, FALSE, FALSE, 1);
@@ -8755,6 +8878,11 @@ ex_copymove(exarg_T *eap)
 	return;
     }
     get_flags(eap);
+    if (*eap->arg)
+    {
+	semsg(_(e_trailing_characters_str), eap->arg);
+	return;
+    }
 
     /*
      * move or copy lines from 'eap->line1'-'eap->line2' to below line 'n'
@@ -9285,7 +9413,7 @@ ex_mark(exarg_T *eap)
     pos_T	pos;
 
 #ifdef FEAT_EVAL
-    if (not_in_vim9(eap) == FAIL)
+    if (not_in_vim9(eap, false) == FAIL)
 	return;
 #endif
     if (*eap->arg == NUL)		// No argument?
