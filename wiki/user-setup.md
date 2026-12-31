@@ -11,8 +11,10 @@ updated: 2026-12-31
   statusline is only for terminal panes), `guicursor ... blinkon0`,
   `guifont=Menlo:h10.0` on iOS, undo files under `~/.vim/var/un` managed by
   its own `wundo`/`rundo` autocmds, `set sessionoptions+=sesdir`.
-- On the phone only `.vimrc` and `.vim/0.vim`, no `.gvimrc` (the user,
-  2026-12-31): don't use `INSTALL` for tests in iVim, copy those two.
+- The phone has `.vimrc` and `.vim` with `0.vim`, `statusline_defs.vim`,
+  `colors` and `indent`. The user removed an unused `.gvimrc` on 2026-12-31;
+  until then it gave E329 at startup (no ToolBar menu), set `guioptions` `c`
+  and saved sessions on `FocusLost`.
 - iVim detection in vimscript: `has('ivim')` (also `has('ios')`,
   `has('gui_ios')`); `has('gui_running')` is true in iVim, so a `.gvimrc`
   would be loaded too.
@@ -36,9 +38,9 @@ updated: 2026-12-31
   gives the saved view (simulator, 2026-10-07). Same cause as the
   config's `v:version < 802` `z-` workaround. Not an iVim bug: any GUI
   vim sourcing a session from the vimrc does it. The user switched to
-  VimEnter (2026-10-07) and dropped `autowriteall` (2026-12-31): once, after a killed
-  session, a clean-swap recovery left an extra blank line that got
-  written; not reproduced since.
+  VimEnter (2026-10-07) and dropped `autowriteall` (2026-12-31): once,
+  after a killed session, a clean-swap recovery left an extra blank line
+  that got written; not reproduced since.
 - The config's normal-mode Enter mapping runs a search (E486 on stray
   Enters).
 - A "blank, unreachable row" above the statusline after `G` is vim's

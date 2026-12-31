@@ -247,7 +247,7 @@ while porting, all checked on the simulator:
 ## Questions answered by themselves
 
 - Symptom: `confirm()` and vim's own questions returned "button 4" without
-  asking, unless `guioptions` had `c` (the user's has).
+  asking, unless `guioptions` had `c`.
 - Cause: `gui_mch_dialog()` was a stub returning 4.
 - Fix: no `FEAT_GUI_DIALOG` on iOS, so vim asks in the command line.
 - Related: every swap file's process counted as "still running", since

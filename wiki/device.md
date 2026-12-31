@@ -1,5 +1,5 @@
 ---
-updated: 2026-09-27
+updated: 2026-12-31
 ---
 # The iPhone and devicectl
 
@@ -30,8 +30,9 @@ before any `devicectl device copy to`. Learned the hard way:
 - A directory given as a source becomes **owned by root** on the device
   (its contents are owned by the app, uid 501). The app can read it but
   can't create anything in it: vim's `mkdir()` fails with E739, undo files
-  with E828. Copy files only, into directories the app created, or let the
-  user copy via Files / Working Copy.
+  with E828. A single file belongs to the app (checked 2026-12-31, also when
+  copied to `tmp/`, a good place to try). Copy files only, into directories
+  the app created, or let the user copy via Files / Working Copy.
 - `--remove-existing-content true` wipes the **whole domain** (all of the
   app's container), not just the destination folder — confirmed in the
   `temporary` domain. Never use it on the app container.
