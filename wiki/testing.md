@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 # Testing
 
@@ -96,5 +96,6 @@ along; get the path again).
   phone; it matters for locale bugs ([guifont](fixes.md#guifont-sizes)).
 - Set `com.apple.keyboard.preferences DidShowContinuousPathIntroduction`
   to true to skip the keyboard tutorial overlay.
-- The user's config is installed with its `INSTALL` script, `HOME`
-  pointed at the app's Documents ([user-setup](user-setup.md)).
+- The user's config: copy `.vimrc` and `.vim/0.vim` to the app's Documents,
+  as on the phone; `INSTALL` adds files the phone doesn't have
+  ([user-setup](user-setup.md)).

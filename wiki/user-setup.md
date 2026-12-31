@@ -11,13 +11,19 @@ updated: 2026-12-31
   statusline is only for terminal panes), `guicursor ... blinkon0`,
   `guifont=Menlo:h10.0` on iOS, undo files under `~/.vim/var/un` managed by
   its own `wundo`/`rundo` autocmds, `set sessionoptions+=sesdir`.
+- On the phone only `.vimrc` and `.vim/0.vim`, no `.gvimrc` (the user,
+  2026-12-31): don't use `INSTALL` for tests in iVim, copy those two.
 - iVim detection in vimscript: `has('ivim')` (also `has('ios')`,
-  `has('gui_ios')`); `has('gui_running')` is true in iVim, so `.gvimrc`
-  loads too.
-- `sesdir` + iVim's auto-restore (a session saved in
-  `Library/ivim/scenes`) makes vim, and new terminals, start in that
-  folder; suggested guard: `if !has('ivim') | set sessionoptions+=sesdir |
-  endif`.
+  `has('gui_ios')`); `has('gui_running')` is true in iVim, so a `.gvimrc`
+  would be loaded too.
+- Sessions: iVim restores the last session itself (`Library/ivim/scenes`), with
+  `-c`, so before `VimEnter`. With the user's `sesdir` that leaves vim in that
+  folder, where `source Session.vim` failed (E484, hit-enter prompt) and `:e
+  name` opened files that don't exist. Since 2026-12-31 the config's
+  `VimEnter` goes back to `~` when `v:this_session` is set, and otherwise
+  loads `Session.vim`, if there is one. iVim could also save its session
+  without `sesdir`; not done.
+- In iVim nothing updates `Session.vim`; that takes a `:mksession!`.
 - `0.vim` sources the default `Session.vim` (iVim, no file arguments)
   directly from the vimrc. In the GUI the screen doesn't exist yet then
   (`&lines` 24, then 70 at GUIEnter, the real size after), and
@@ -30,11 +36,9 @@ updated: 2026-12-31
   gives the saved view (simulator, 2026-10-07). Same cause as the
   config's `v:version < 802` `z-` workaround. Not an iVim bug: any GUI
   vim sourcing a session from the vimrc does it. The user switched to
-  VimEnter and dropped `autowriteall` (2026-10-07): once, after a killed
+  VimEnter (2026-10-07) and dropped `autowriteall` (2026-12-31): once, after a killed
   session, a clean-swap recovery left an extra blank line that got
   written; not reproduced since.
-- `.gvimrc`'s `UserTrimMenus` gives E329 (no ToolBar menu in iVim):
-  harmless.
 - The config's normal-mode Enter mapping runs a search (E486 on stray
   Enters).
 - A "blank, unreachable row" above the statusline after `G` is vim's

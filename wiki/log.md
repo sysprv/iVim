@@ -192,3 +192,9 @@ first when returning) updated.
 
 Both config bugs found on 2026-12-30 fixed in the vimrc repo, the unicode
 lookup rewritten and mapped to `ga`. user-setup updated.
+
+## [2026-12-31] update | The user's config: leftovers from iVim's vim 8.1
+
+Tested sessions with the config on 9.2: folds and view come back. Fixed in the
+config: loading `Session.vim` after iVim's own restore. The phone has only
+`.vimrc` and `0.vim`, no `.gvimrc`. user-setup, testing updated.
