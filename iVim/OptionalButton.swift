@@ -11,25 +11,12 @@ import UIKit
 
 private extension UIColor {
     private static func alterColor(light: UIColor, dark: UIColor) -> UIColor {
-        let result: UIColor
-        if #available(iOS 13, *) {
-            result = UIColor {
-                $0.userInterfaceStyle == .dark ? dark : light
-            }
-        } else {
-            result = light
+        return UIColor {
+            $0.userInterfaceStyle == .dark ? dark : light
         }
-        
-        return result
     }
     
-    private static var darkPressedGray: UIColor = {
-        if #available(iOS 13, *) {
-            return .systemGray5
-        } else {
-            return .white
-        }
-    }()
+    private static let darkPressedGray = UIColor.systemGray5
     
     static var normalBackground: UIColor {
         return UIColor.alterColor(light: .white, dark: .darkGray)

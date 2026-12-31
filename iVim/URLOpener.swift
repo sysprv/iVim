@@ -34,16 +34,8 @@ final class URLOpener: NSObject {
     }
     
     private func open(_ url: URL) {
-        let app = UIApplication.shared
-        let failure = { gSVO.showError("failed to open URL: \(url)") }
-        if #available(iOS 10, *) {
-            app.open(url, options: [:]) {
-                if !$0 { failure() }
-            }
-        } else {
-            if !app.openURL(url) {
-                failure()
-            }
+        UIApplication.shared.open(url, options: [:]) {
+            if !$0 { gSVO.showError("failed to open URL: \(url)") }
         }
     }
 }

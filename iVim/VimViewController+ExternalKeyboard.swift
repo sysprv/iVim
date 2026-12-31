@@ -276,28 +276,21 @@ extension VimViewController {
     override func pressesBegan(_ presses: Set<UIPress>,
                                with event: UIPressesEvent?) {
         super.pressesBegan(presses, with: event)
-        if #available(iOS 13.4, *) {
-            presses.first?.key.map(keyPressed)
-        }
+        presses.first?.key.map(keyPressed)
     }
 
     override func pressesEnded(_ presses: Set<UIPress>,
                                with event: UIPressesEvent?) {
         super.pressesEnded(presses, with: event)
-        if #available(iOS 13.4, *) {
-            presses.first?.key.map(keyReleased)
-        }
+        presses.first?.key.map(keyReleased)
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>,
                                    with event: UIPressesEvent?) {
         super.pressesCancelled(presses, with: event)
-        if #available(iOS 13.4, *) {
-            presses.first?.key.map(keyReleased)
-        }
+        presses.first?.key.map(keyReleased)
     }
 
-    @available(iOS 13.4, *)
     func keyPressed(_ key: UIKey) {
         switch key.keyCode {
         case .keyboardLeftControl, .keyboardRightControl:
@@ -307,7 +300,6 @@ extension VimViewController {
         }
     }
 
-    @available(iOS 13.4, *)
     func keyReleased(_ key: UIKey) {
         switch key.keyCode {
         case .keyboardLeftControl, .keyboardRightControl:

@@ -37,7 +37,6 @@ final class VimMainView: UIView {
         self.layoutIfNeeded()
     }
     
-    @available(iOS 11, *)
     private func updateSubview() {
         let insets = self.safeAreaInsets
         self.top.constant = insets.top
@@ -45,7 +44,6 @@ final class VimMainView: UIView {
         self.right.constant = -insets.right
     }
     
-    @available(iOS 11.0, *)
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         self.updateSubview()

@@ -50,7 +50,6 @@ extension OptionalButtonsBar {
     }
     
     private func horizontalInset() -> CGFloat {
-        guard #available(iOS 11, *) else { return 0 }
         let insets = self.safeAreaInsets
         
         return max(insets.left, insets.right)

@@ -361,7 +361,7 @@ extension VimViewController { // cursor blinking
 
 extension VimViewController {
     @objc func setBackgroundColor(_ color: VimColor, isInit: Bool) {
-        guard #available(iOS 11, *), self.view.safeAreaInsets != .zero else { return }
+        guard self.view.safeAreaInsets != .zero else { return }
         let c = UIColor(red: color.red,
                         green: color.green,
                         blue: color.blue,
@@ -373,8 +373,7 @@ extension VimViewController {
     }
 }
 
-/* disable smart operations introduced in iOS 11 */
-@available(iOS, introduced: 11.0)
+/* disable smart operations */
 extension VimViewController {
     var smartQuotesType: UITextSmartQuotesType {
         get { return .no }
