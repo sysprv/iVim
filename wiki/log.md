@@ -201,3 +201,9 @@ config: loading `Session.vim` after iVim's own restore. user-setup, testing upda
 ## [2026-12-31] update | Hollow cursor after switching apps
 
 Reported from the phone, reproduced on the simulator, fixed. fixes updated.
+
+## [2026-12-31] update | Memory tagging, tests on the phone
+
+New page security. Tagging in soft mode, stack variables zeroed; tested on the
+Mac and the phone. The first smoke test on the phone found two differences to
+the simulator. known-issues, testing, user-setup, index updated.

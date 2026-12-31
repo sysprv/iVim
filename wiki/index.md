@@ -15,6 +15,8 @@ LLM-maintained knowledge base for this fork; conventions are in
 - [build](build.md) — fetch-frameworks.sh, simulator/device builds, project quirks
 - [testing](testing.md) — smoke test, scripted vim tests, diagnosing hangs, simulator settings
 - [device](device.md) — devicectl install/launch, file-copy pitfalls
+- [security](security.md) — memory tagging and other hardening, reports, what was
+  checked
 - [release-testflight](release-testflight.md) — archive, upload, build numbers
 
 ## Internals

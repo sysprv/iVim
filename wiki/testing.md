@@ -35,7 +35,16 @@ frameworks.
   quitting, crashes. vim's timers and a blinking cursor repair a lost focus by
   themselves, so that check keeps vim quiet meanwhile.
 
-Not covered: the keyboard, taps, the phone. In logs, the garbled
+On the phone, away from the user's files: copy a vimrc to `tmp/` that sources
+`$VIM/vimrc`, sets `$HOME` to a new folder in `tmp/` and sources
+`smoke-test.vim`, and start iVim with it. The value must begin with a space.
+Starting iVim with auto-restore off deletes a saved session, so look at the
+user's setting first ([user-setup](user-setup.md)):
+
+    xcrun devicectl device process launch --device <id> io.github.sysprv.ivim -- \
+      -kUDAutoRestoreEnable NO -kUDLaunchArguments ' -u $HOME/../tmp/<vimrc> -U NONE -i NONE'
+
+Not covered: the keyboard, taps. In logs, the garbled
 "session:" names are normal: ios_system prints iVim's context pointer.
 
 ## Scripted tests inside vim

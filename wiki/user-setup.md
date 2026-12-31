@@ -18,14 +18,14 @@ updated: 2026-12-31
 - iVim detection in vimscript: `has('ivim')` (also `has('ios')`,
   `has('gui_ios')`); `has('gui_running')` is true in iVim, so a `.gvimrc`
   would be loaded too.
-- Sessions: iVim restores the last session itself (`Library/ivim/scenes`), with
-  `-c`, so before `VimEnter`. With the user's `sesdir` that leaves vim in that
-  folder, where `source Session.vim` failed (E484, hit-enter prompt) and `:e
-  name` opened files that don't exist. Since 2026-12-31 the config's
-  `VimEnter` goes back to `~` when `v:this_session` is set, and otherwise
-  loads `Session.vim`, if there is one. iVim could also save its session
-  without `sesdir`; not done.
+- Sessions: **auto-restore is off on the phone** (seen 2026-12-31), so the
+  config's `VimEnter` loads `Session.vim`, and unsaved changes are gone when
+  iOS ends iVim. With auto-restore, iVim restores with `-c`, before
+  `VimEnter`, and `sesdir` leaves vim in `Library/ivim/scenes`; the config
+  then goes back to `~`.
 - In iVim nothing updates `Session.vim`; that takes a `:mksession!`.
+- undotree's diff panel: `/usr/bin/diff` doesn't exist on the phone (a Mac has
+  it, so the simulator too), so the config uses `diff -u` in iVim.
 - `0.vim` sources the default `Session.vim` (iVim, no file arguments)
   directly from the vimrc. In the GUI the screen doesn't exist yet then
   (`&lines` 24, then 70 at GUIEnter, the real size after), and

@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 # Known issues
 
@@ -33,3 +33,10 @@ updated: 2026-12-30
   (then `ls` colours again): ios_system keeps one "next environment" slot
   and `ios_system()` blocks for the whole command, so iVim can't lock
   across store and copy. Seen in about 1 of 5 runs of a back-to-back test.
+
+## Commands at the same time in different folders
+
+Commands run as threads of one process and share its working directory. Twelve
+`ls -la /` at once on the phone: half failed with "No such file or directory",
+as `ls` changes folder while it reads. Fine: the same 12 in vim's own folder,
+and `cat`, `wc` and `sort`; also anything one at a time.
