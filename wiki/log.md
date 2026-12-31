@@ -187,3 +187,8 @@ and seams updated.
 
 Build 7 uploaded. release-testflight, overview and seams (status, what to do
 first when returning) updated.
+
+## [2026-12-31] update | The user's config: ga and nanoseconds
+
+Both config bugs found on 2026-12-30 fixed in the vimrc repo, the unicode
+lookup rewritten and mapped to `ga`. user-setup updated.

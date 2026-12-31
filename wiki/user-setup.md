@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 # The user's setup
 
@@ -44,10 +44,13 @@ updated: 2026-12-30
   and goes. Plain vim behaviour; `smoothscroll` removes it (tested on the
   simulator, 2026-10-06).
 - Tested with a copy of the config on the simulator (2026-12-30, vim 9.2.1629
-  with python): starts, font and colours apply, `UserUtcNow()`, `:UC`, `:UN`
-  work. Two bugs in the config itself, not iVim's: `UserNsUtcPy()` doesn't
-  zero-pad the fraction (`{tm_frac:09d}` would), and `UserUniNames()` fails
-  for control characters (`join()` on a string, E1529).
+  with python): starts, font and colours apply, `UserUtcNow()`, `:UC` work.
+- `ga` (also `g7`, `,C`, `,U`, `:UC`) shows code points and names from
+  python's `unicodedata`, or `:ascii` without python (2026-12-31; `:UN` is
+  gone). Names of combined characters can be too long for one line on the
+  phone (73 columns, less `showcmd`): a hit-enter prompt, not an iVim bug.
+- The config's `.vim/swap_tests` fail on the Mac (22 checks): without
+  `/proc`, `UserSwapPidAlive()` takes every swap file's process as running.
 - undotree is bundled. For this config: `packadd undotree` in `.vimrc`, inside
   `if has('ivim')` and before `runtime 0.vim`, which adjusts the plugin's
   autocommands. Tested with a copy of the config, including its wide layout
