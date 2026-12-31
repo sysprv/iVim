@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 # Fixes: symptoms and root causes
 
@@ -232,6 +232,17 @@ while porting, all checked on the simulator:
 - Fix: nothing is hidden any more. The bar covered the picker because iOS
   looks for an `inputAccessoryView` up the responder chain and found iVim's;
   `VimDocumentPicker` now says it has none.
+
+## Hollow cursor after switching apps
+
+- Symptom: coming back from another app, the cursor was only an outline until
+  the next tap or key, and vim got no `FocusGained`.
+- Cause: with the scene lifecycle, `sceneDidBecomeActive` resumes the focus,
+  but `isInFocus()` asked for the application's state, which is still
+  `.inactive` in that callback; the scene's is `.foregroundActive` already.
+- Fix: `isInFocus()` looks at the scene's `activationState`. Checked with ten
+  switches on the simulator and by the user on the phone; the smoke test has a
+  check for it.
 
 ## Questions answered by themselves
 

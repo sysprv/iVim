@@ -327,9 +327,11 @@ final class VimViewController: UIViewController, UIKeyInput, UITextInput, UIText
 
 extension VimViewController {
     @objc func isInFocus() -> Bool {
+        // not the application's state: that isn't active yet when the scene
+        // tells us it is
         return self.isFirstResponder &&
             (self.presentedViewController == nil) &&
-            (UIApplication.shared.applicationState == .active)
+            (self.view.window?.windowScene?.activationState == .foregroundActive)
     }
     
     func tryResumeFocus() {

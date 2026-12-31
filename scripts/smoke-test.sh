@@ -152,11 +152,16 @@ xcrun simctl io "$SIM" screenshot "$OUT/screen.png" > /dev/null 2>&1
 if running; then
     open_file one.txt
     check_state "open a file" "$PID|one.txt|*one.txt*"
+    touch "$DOCS/smoke.quiet"
+    wait_for 5 test ! -e "$DOCS/smoke.quiet"
     background
     wait_for 10 test -s "$DATA/Library/ivim/scenes/session.vim" ||
         fail "background" "no session saved"
     OLD=$PID
     launch
+    sleep 2    # vim is still quiet: does it know that it has the focus?
+    if grep -qx focus "$DOCS/smoke.focus"; then ok "focus"
+    else fail "focus" "$(cat "$DOCS/smoke.focus" 2>&1)"; fi
     check_state "back from the background" "$OLD|one.txt|*one.txt*"
     open_file two.txt
     check_state "open a second file" "$OLD|two.txt|*one.txt,two.txt*"

@@ -5,8 +5,9 @@
 " Results go to ~/smoke.out: "ok <name>" or "FAIL <name>: <why>", then "done".
 "
 " ~/smoke.state is rewritten all the time with "<pid>|<file>|<buffers>", so
-" that the shell script can see what vim is doing.  When ~/smoke.quit exists,
-" vim starts a terminal and quits.
+" that the shell script can see what vim is doing, and ~/smoke.focus when vim
+" gets or loses the focus.  When ~/smoke.quiet exists, vim does nothing for 8 s.
+" When ~/smoke.quit exists, it starts a terminal and quits.
 
 let s:tests = ['Startup', 'Features', 'System', 'SystemList', 'ShellError',
       \ 'ReadShellCommand', 'Pipe', 'Job', 'JobSleep', 'JobStop', 'Ctags', 'Terminal',
@@ -306,7 +307,23 @@ func s:Poll(_) abort
   call timer_start(10, function('s:Next'))
 endfunc
 
+autocmd FocusGained * call writefile(['focus'], $HOME .. '/smoke.focus')
+autocmd FocusLost * call writefile(['no focus'], $HOME .. '/smoke.focus')
+
+" timers and a blinking cursor make vim check the focus again
+func s:Quiet() abort
+  call delete($HOME .. '/smoke.quiet')
+  call timer_stopall()
+  set guicursor+=a:blinkon0
+  call timer_start(8000,
+        \ {_ -> timer_start(200, function('s:State'), #{repeat: -1})})
+endfunc
+
 func s:State(_) abort
+  if filereadable($HOME .. '/smoke.quiet')
+    call s:Quiet()
+    return
+  endif
   if filereadable($HOME .. '/smoke.quit')
     call timer_stopall()
     call term_start('ivish')
